@@ -10,6 +10,7 @@ import { Profile, Tenant } from '../types';
 import { useCompanyContext } from '../services/companyScope';
 import { calculateFinancials, formatCurrency, buildFreelancerDates } from '../utils/financials';
 import { getBrazilToday } from '../services/dateUtils';
+import { HelpLink } from './help/HelpCenter';
 import { countDueUpTo, describeRecurrence, weekdayOfYMD } from '../utils/legacyDueDates';
 
 interface LegacyContractPageProps {
@@ -403,6 +404,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
           </div>
           <p className="type-label text-[color:var(--text-muted)]">Para quem já te pagou parcelas</p>
         </div>
+        <div className="ml-auto"><HelpLink slug="emprestimo-em-andamento" /></div>
       </div>
 
       {/* Secao 1: Devedor */}

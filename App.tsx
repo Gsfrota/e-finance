@@ -15,6 +15,7 @@ import ResetPassword from './components/ResetPassword';
 import DailyCollectionView from './components/DailyCollectionView';
 import CadernetaBullet from './components/dashboard/CadernetaBullet';
 import LegacyContractPage from './components/LegacyContractPage';
+import HelpCenter from './components/help/HelpCenter';
 import TopClientes from './components/TopClientes';
 import CompanySwitcher from './components/CompanySwitcher';
 import CompanyScopeGate from './components/CompanyScopeGate';
@@ -69,6 +70,7 @@ import {
   PhoneCall,
   Trophy,
   Crown,
+  CircleHelp,
 } from 'lucide-react';
 
 const getTrialDaysLeft = (trial_ends_at: string): number => {
@@ -186,6 +188,7 @@ const Layout: React.FC<LayoutProps> = ({
     [AppView.TOP_CLIENTES]: 'Top Clientes',
     [AppView.RESET_PASSWORD]: 'Segurança',
     [AppView.PLATFORM_OWNER]: 'Painel da Plataforma',
+    [AppView.HELP]: 'Ajuda',
   };
 
   const operationLabel = getOperationLabel(tenant, activeCompany, activeCompanyScope);
@@ -350,6 +353,20 @@ const Layout: React.FC<LayoutProps> = ({
                   {locked && <Lock size={11} className="text-[color:var(--text-faint)]" />}
                 </div>
                 <div className="text-[0.68rem] uppercase tracking-[0.18em] text-[color:var(--text-faint)]">Automações e conexões</div>
+              </div>
+            )}
+          </button>
+
+          <button
+            onClick={() => handleViewChange(AppView.HELP)}
+            title={collapsed ? 'Ajuda' : undefined}
+            className={`${btnBase} ${collapsed ? btnCollapsed : btnExpanded} ${activeView === AppView.HELP ? activeClass : inactiveClass}`}
+          >
+            <CircleHelp size={20} className="shrink-0" />
+            {!collapsed && (
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-semibold">Ajuda</div>
+                <div className="text-[0.68rem] uppercase tracking-[0.18em] text-[color:var(--text-faint)]">Tutoriais em vídeo</div>
               </div>
             )}
           </button>
@@ -1278,6 +1295,9 @@ const App: React.FC = () => {
               ) : (
                 <AssistantPaywall tenant={tenant} />
               )
+          )}
+          {currentView === AppView.HELP && (
+            <HelpCenter />
           )}
           {currentView === AppView.PLATFORM_OWNER && isPlatformOwnerServer && (
             <PlatformOwnerPanel />
