@@ -1,0 +1,43 @@
+export interface WhatsNewItem {
+  title: string;
+  description: string;
+  /** Nome do ícone (ver ICONS em WhatsNewModal). */
+  icon?: 'history' | 'help' | 'shield' | 'sparkles';
+  /** Se informado, mostra o botão "Ver como funciona" abrindo este tutorial da Central de Ajuda. */
+  tutorialSlug?: string;
+}
+
+export interface WhatsNewRelease {
+  /** Data da release no formato AAAA-MM-DD; também serve de ordem (maior = mais nova). */
+  id: string;
+  date: string;
+  title: string;
+  items: WhatsNewItem[];
+}
+
+/** Mais nova primeiro. Ao publicar novidades, adicione uma release NO TOPO. */
+export const CHANGELOG: WhatsNewRelease[] = [
+  {
+    id: '2026-12-09',
+    date: '09/12/2026',
+    title: 'Novidades de dezembro',
+    items: [
+      {
+        title: 'Lançar empréstimo que já estava em andamento',
+        description: 'Agora você lança um empréstimo antigo pelo botão no card do cliente, no perfil dele e logo depois de cadastrar o cliente.',
+        icon: 'history',
+        tutorialSlug: 'emprestimo-em-andamento',
+      },
+      {
+        title: 'Central de Ajuda com vídeos',
+        description: 'Tutoriais curtos, em vídeo e passo a passo. Abra o menu ☰ e toque em Ajuda.',
+        icon: 'help',
+      },
+      {
+        title: 'Mais segurança nos lançamentos',
+        description: 'O app agora confere valores e datas antes de salvar e marca como quitado quem já pagou tudo.',
+        icon: 'shield',
+      },
+    ],
+  },
+];
