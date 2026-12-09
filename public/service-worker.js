@@ -20,6 +20,38 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// ── Avisos (Web Push) ──────────────────────────────────────────────────────
+// Não mexe em cache, localStorage nem IndexedDB. O servidor manda JSON
+// { title, body, tag, url }; "tag" evita empilhar avisos do mesmo tipo.
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (_) { data = { body: event.data ? event.data.text() : '' }; }
+  const title = data.title || 'Juros Certo';
+  event.waitUntil(self.registration.showNotification(title, {
+    body: data.body || '',
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    tag: data.tag || 'cobrador',
+    renotify: true,
+    data: { url: data.url || '/?open=cobrancas' },
+  }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || '/?open=cobrancas';
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const open = wins.find((w) => new URL(w.url).origin === self.location.origin);
+    if (open) {
+      await open.focus();
+      open.postMessage({ type: 'ef-open-collection' });
+      return;
+    }
+    await self.clients.openWindow(url);
+  })());
+});
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;

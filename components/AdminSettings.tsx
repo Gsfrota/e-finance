@@ -4,6 +4,7 @@ import { cleanNumbers, getSupabase, isValidCPF, parseSupabaseError } from '../se
 import { createFallbackCompany, isAggregateCompanyScope } from '../services/companyScope';
 import {
   Activity,
+  Bell,
   Building2,
   CheckCircle2,
   Crown,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import SubscriptionTab from './SubscriptionTab';
 import { AppLockSettings } from './AppLock';
+import PushSettings from './PushSettings';
 
 interface AdminSettingsProps {
   tenant: Tenant;
@@ -34,7 +36,7 @@ interface AdminSettingsProps {
   onRefreshCompanies?: () => Promise<void> | void;
 }
 
-export type SettingsSection = 'empresas' | 'empresa' | 'responsavel' | 'assinatura' | 'seguranca';
+export type SettingsSection = 'empresas' | 'empresa' | 'responsavel' | 'assinatura' | 'seguranca' | 'avisos';
 
 const TIMEZONE_OPTIONS = [
   { value: 'America/Sao_Paulo', label: 'Brasília (GMT-3)' },
@@ -143,6 +145,7 @@ const AdminSettings: React.FC<AdminSettingsProps> = ({
       { id: 'responsavel', label: 'Responsável', icon: <Crown size={16} /> },
       { id: 'assinatura', label: 'Assinatura', icon: <CreditCard size={16} /> },
       { id: 'seguranca', label: 'Segurança', icon: <ShieldCheck size={16} /> },
+      { id: 'avisos', label: 'Avisos no celular', icon: <Bell size={16} /> },
     ];
     return showCompaniesSection
       ? [{ id: 'empresas' as const, label: 'Empresas', icon: <Building2 size={16} /> }, ...base]
@@ -627,6 +630,18 @@ const AdminSettings: React.FC<AdminSettingsProps> = ({
           </div>
           <div className="border-t border-[color:var(--border-subtle)] pt-6">
             <AppLockSettings />
+          </div>
+        </div>
+      )}
+
+      {activeSection === 'avisos' && (
+        <div className="space-y-8">
+          <div>
+            <h3 className="text-base font-bold text-[color:var(--text-primary)] mb-0.5">Avisos no celular</h3>
+            <p className="text-sm text-[color:var(--text-muted)]">Receba lembretes de cobrança direto na tela do celular, sem WhatsApp.</p>
+          </div>
+          <div className="border-t border-[color:var(--border-subtle)] pt-6">
+            <PushSettings />
           </div>
         </div>
       )}

@@ -18,6 +18,23 @@ export interface WhatsNewRelease {
 /** Mais nova primeiro. Ao publicar novidades, adicione uma release NO TOPO. */
 export const CHANGELOG: WhatsNewRelease[] = [
   {
+    id: '2026-12-09b',
+    date: '09/12/2026',
+    title: 'Avisos no celular',
+    items: [
+      {
+        title: 'Seu cobrador agora avisa no celular',
+        description: 'Todo dia às 8h (inclusive sábado e domingo) eu te aviso o que vence e o que está atrasado. Às 18h lembro dos clientes mensais que vencem no dia seguinte. Ative em Ajustes → Avisos no celular.',
+        icon: 'sparkles',
+      },
+      {
+        title: 'Feriado de 08/12 ajustado',
+        description: 'As parcelas do feriado de Nossa Senhora da Conceição passaram para o próximo dia de cobrança, sem falta e sem multa para ninguém.',
+        icon: 'shield',
+      },
+    ],
+  },
+  {
     id: '2026-12-09',
     date: '09/12/2026',
     title: 'Novidades de dezembro',

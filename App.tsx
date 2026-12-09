@@ -613,6 +613,34 @@ const App: React.FC = () => {
   const [onboardingUser, setOnboardingUser] = useState<any>(null);
   const [wizardMode, setWizardMode] = useState<'full' | 'setup'>('full');
   const profileLoadedRef = useRef(false);
+  // Toque numa notificação push: o SW abre /?open=cobrancas (app fechado) ou avisa
+  // via postMessage (app aberto). Aplica quando o admin já estiver na tela inicial.
+  const pendingOpenRef = useRef<boolean>(
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('open') === 'cobrancas',
+  );
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const onMsg = (e: MessageEvent) => {
+      if (e.data?.type === 'ef-open-collection') pendingOpenRef.current = true;
+      if (e.data?.type === 'ef-open-collection') setCurrentView((v) => (v === AppView.LOGIN ? v : AppView.COLLECTION));
+    };
+    navigator.serviceWorker.addEventListener('message', onMsg);
+    return () => navigator.serviceWorker.removeEventListener('message', onMsg);
+  }, []);
+  useEffect(() => {
+    if (!pendingOpenRef.current || profile?.role !== 'admin') return;
+    if (currentView === AppView.HOME) {
+      setCurrentView(AppView.COLLECTION);
+    } else if (currentView === AppView.COLLECTION) {
+      // O carregamento do perfil pode mandar para HOME de novo logo depois; só
+      // "solta" o pedido quando a tela já ficou estável em Cobranças.
+      const t = setTimeout(() => {
+        pendingOpenRef.current = false;
+        window.history.replaceState({}, '', window.location.pathname);
+      }, 3000);
+      return () => clearTimeout(t);
+    }
+  }, [profile, currentView]);
 
   const isTrialTenant = isTrialActive(tenant);
   const companyAccessMode = getCompanyAccessMode(tenant, profile);
