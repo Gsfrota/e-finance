@@ -182,7 +182,7 @@ const Layout: React.FC<LayoutProps> = ({
     [AppView.ASSISTANT]: 'Assistente',
     [AppView.COLLECTION]: 'Cobranças',
     [AppView.CADERNETA_BULLET]: 'Caderneta Bullet',
-    [AppView.LEGACY_CONTRACT]: 'Contrato Antigo',
+    [AppView.LEGACY_CONTRACT]: 'Empréstimo em andamento',
     [AppView.TOP_CLIENTES]: 'Top Clientes',
     [AppView.RESET_PASSWORD]: 'Segurança',
     [AppView.PLATFORM_OWNER]: 'Painel da Plataforma',
@@ -567,6 +567,7 @@ const App: React.FC = () => {
   const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection | undefined>(undefined);
   const [targetUserId, setTargetUserId] = useState<string | undefined>(undefined);
   const [contractAutoNew, setContractAutoNew] = useState(false);
+  const [legacyDebtorId, setLegacyDebtorId] = useState<string | undefined>(undefined);
   const [targetContractId, setTargetContractId] = useState<number | null>(null);
   const [adminDashboardDefaultTab, setAdminDashboardDefaultTab] = useState<'overview' | 'receivables' | 'collection' | 'monthly' | 'yield'>('overview');
   const [isLoading, setIsLoading] = useState(true);
@@ -947,6 +948,17 @@ const App: React.FC = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isFreeLocked, currentView]);
 
+  // Abre 'Empréstimo em andamento' com o devedor já selecionado (lista/detalhe/cadastro de clientes)
+  const openLegacyContractFor = (uid: string) => {
+    // LEGACY_CONTRACT não está em FREE_PLAN_BLOCKED_VIEWS (acessível pelo botão de Contratos), então não há gate aqui.
+    setLegacyDebtorId(uid);
+    setCurrentView(AppView.LEGACY_CONTRACT);
+  };
+  // Não deixa o devedor pré-selecionado 'vazar' para uma abertura posterior da tela
+  useEffect(() => {
+    if (currentView !== AppView.LEGACY_CONTRACT && legacyDebtorId) setLegacyDebtorId(undefined);
+  }, [currentView, legacyDebtorId]);
+
   const handleLogout = async () => {
     clearAllCache();
     clearAppStorageKeys();
@@ -1199,7 +1211,7 @@ const App: React.FC = () => {
                 : <AdminUsers onViewDashboard={(uid) => {
                     if (isFreeLocked) { openSettingsSection('assinatura'); return; }
                     setTargetUserId(uid); setCurrentView(AppView.USER_DETAILS);
-                  }} />
+                  }} onLaunchLegacy={openLegacyContractFor} />
           )}
           {currentView === AppView.USER_DETAILS && profile?.role === 'admin' && targetUserId && !isFreeLocked && (
               requiresCompanySelection
@@ -1207,7 +1219,7 @@ const App: React.FC = () => {
                     'Detalhes do cliente exigem empresa ativa',
                     'O dossiê do cliente usa contratos e parcelas isolados por empresa. Escolha uma empresa específica para abrir o detalhe.'
                   )
-                : <AdminUserDetails userId={targetUserId} onBack={() => { setTargetUserId(undefined); setCurrentView(AppView.USERS); }} />
+                : <AdminUserDetails userId={targetUserId} onLaunchLegacy={openLegacyContractFor} onBack={() => { setTargetUserId(undefined); setCurrentView(AppView.USERS); }} />
           )}
           {currentView === AppView.CONTRACTS && profile?.role === 'admin' && (
               requiresCompanySelection
@@ -1230,8 +1242,9 @@ const App: React.FC = () => {
                     'Contratos legados precisam nascer já vinculados a uma empresa. Escolha uma empresa antes de continuar.'
                   )
                 : <LegacyContractPage
-                    onBack={() => setCurrentView(AppView.CONTRACTS)}
-                    onSuccess={() => setCurrentView(AppView.CONTRACTS)}
+                    initialDebtorId={legacyDebtorId}
+                    onBack={() => { setLegacyDebtorId(undefined); setCurrentView(AppView.CONTRACTS); }}
+                    onSuccess={() => { setLegacyDebtorId(undefined); setCurrentView(AppView.CONTRACTS); }}
                   />
           )}
           {currentView === AppView.SETTINGS && profile?.role === 'admin' && tenant && (

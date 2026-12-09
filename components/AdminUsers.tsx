@@ -5,7 +5,7 @@ import { Profile, UserRole, Tenant, Invite } from '../types';
 import { useCompanyContext } from '../services/companyScope';
 import { useAdminMetrics } from '../hooks/useAdminMetrics';
 import { useDebtorLateMap } from '../hooks/useDebtorLateMap';
-import { User, PlusCircle, Search, X, DollarSign, Activity, Users, CreditCard, Pencil, AlertTriangle, FileSearch, RefreshCw, Crown, Shield, Clipboard, Check, Key, Mail, Phone, Briefcase, Trash2, Hourglass, UserPlus, MapPin, Upload, CheckCircle2, ArrowLeft } from 'lucide-react';
+import { User, PlusCircle, Search, X, DollarSign, Activity, Users, CreditCard, Pencil, AlertTriangle, FileSearch, RefreshCw, Crown, Shield, Clipboard, Check, Key, Mail, Phone, Briefcase, Trash2, Hourglass, UserPlus, MapPin, Upload, CheckCircle2, ArrowLeft, History } from 'lucide-react';
 
 // View Model para unificar a exibição
 type DisplayUser = {
@@ -37,9 +37,11 @@ const maskCPF = (v: string) =>
 
 interface AdminUsersProps {
   onViewDashboard: (userId: string) => void;
+  /** Abre 'Empréstimo em andamento' com o cliente pré-selecionado. */
+  onLaunchLegacy?: (userId: string) => void;
 }
 
-const AdminUsers: React.FC<AdminUsersProps> = ({ onViewDashboard }) => {
+const AdminUsers: React.FC<AdminUsersProps> = ({ onViewDashboard, onLaunchLegacy }) => {
   const { activeCompanyId } = useCompanyContext();
   const [currentTenant, setCurrentTenant] = useState<Tenant | null>(null);
   const { metricsMap } = useAdminMetrics(currentTenant?.id ?? null, activeCompanyId);
@@ -65,6 +67,8 @@ const AdminUsers: React.FC<AdminUsersProps> = ({ onViewDashboard }) => {
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [clientCreated, setClientCreated] = useState(false);
+  const [createdClientId, setCreatedClientId] = useState<string | null>(null);
+  const [createdClientRole, setCreatedClientRole] = useState<string | null>(null);
 
   const [editForm, setEditForm] = useState({
     full_name: '', role: 'investor' as UserRole, cpf: '',
@@ -214,7 +218,7 @@ const AdminUsers: React.FC<AdminUsersProps> = ({ onViewDashboard }) => {
       const supabase = getSupabase();
       if (!supabase) throw new Error('Supabase não inicializado.');
       const toNull = (v: string) => v.trim() || null;
-      const { error } = await supabase.rpc('create_client_direct', {
+      const { data: newClientId, error } = await supabase.rpc('create_client_direct', {
         p_full_name:    inviteForm.full_name,
         p_email:        toNull(inviteForm.email),
         p_role:         inviteForm.role,
@@ -230,6 +234,8 @@ const AdminUsers: React.FC<AdminUsersProps> = ({ onViewDashboard }) => {
         p_company_id:   activeCompanyId || null,
       });
       if (error) throw error;
+      setCreatedClientId(typeof newClientId === 'string' ? newClientId : null);
+      setCreatedClientRole(inviteForm.role);
       setClientCreated(true);
       fetchUsersAndInvites();
     } catch (err: any) {
@@ -258,6 +264,8 @@ const AdminUsers: React.FC<AdminUsersProps> = ({ onViewDashboard }) => {
     setInviteForm({ full_name: '', email: '', phone_number: '', role: 'debtor', cpf: '', cep: '', logradouro: '', numero: '', bairro: '', cidade: '', uf: '', photo_url: '' });
     setGeneratedCode(null);
     setClientCreated(false);
+    setCreatedClientId(null);
+    setCreatedClientRole(null);
     setErrorMessage(null);
     setCpfError(null);
     setCepError(null);
@@ -388,11 +396,21 @@ const AdminUsers: React.FC<AdminUsersProps> = ({ onViewDashboard }) => {
               <CheckCircle2 size={48} className="text-teal-400" />
               <p className="type-subheading text-[color:var(--text-primary)]">Cliente cadastrado!</p>
               <p className="type-body text-[color:var(--text-muted)]">
-                O perfil foi criado. Você pode gerar um link de acesso depois, se necessário.
+                O perfil foi criado. Se ele já tinha um empréstimo em andamento, lance agora o que já foi pago.
               </p>
+              {onLaunchLegacy && createdClientId && createdClientRole === 'debtor' && (
+                <button
+                  onClick={() => { const id = createdClientId; setUsersSubView('list'); resetInviteModal(); onLaunchLegacy(id); }}
+                  className="w-full py-4 rounded-xl bg-teal-600 hover:bg-teal-500 text-white type-label flex items-center justify-center gap-2"
+                >
+                  <History size={16} /> Já emprestei para ele — lançar o que já pagou
+                </button>
+              )}
               <button
                 onClick={() => { setUsersSubView('list'); resetInviteModal(); }}
-                className="w-full py-4 rounded-xl bg-teal-600 hover:bg-teal-500 text-white type-label"
+                className={createdClientId && createdClientRole === 'debtor' && onLaunchLegacy
+                  ? "w-full py-3 rounded-xl border border-[color:var(--border-subtle)] text-[color:var(--text-secondary)] hover:bg-[color:var(--bg-soft)] type-label"
+                  : "w-full py-4 rounded-xl bg-teal-600 hover:bg-teal-500 text-white type-label"}
               >
                 Fechar
               </button>
@@ -781,6 +799,11 @@ const AdminUsers: React.FC<AdminUsersProps> = ({ onViewDashboard }) => {
                                 <button onClick={() => onViewDashboard(user.id)} className="flex items-center justify-center gap-2 bg-[color:var(--bg-base)] hover:bg-[color:var(--bg-soft)] text-[color:var(--text-primary)] border border-[color:var(--border-subtle)] type-label py-3 rounded-xl transition-colors">
                                     <FileSearch size={14} /> Ver Perfil
                                 </button>
+                                {user.role === 'debtor' && onLaunchLegacy && (
+                                    <button onClick={() => onLaunchLegacy(user.id)} className="flex items-center justify-center gap-2 bg-[color:var(--bg-base)] hover:bg-[color:var(--bg-soft)] text-[color:var(--accent-caution)] border border-[color:var(--border-subtle)] type-label py-3 rounded-xl transition-colors">
+                                        <History size={14} /> Lançar empréstimo em andamento
+                                    </button>
+                                )}
                         </div>
                         ) : null}
                     </div>

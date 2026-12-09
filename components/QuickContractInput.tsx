@@ -286,10 +286,10 @@ const QuickContractInput: React.FC<QuickContractInputProps> = ({
             <div className="p-2 bg-teal-500/10 rounded-xl text-teal-400"><Zap size={20} /></div>
             <div>
               <h2 className="type-subheading uppercase text-[color:var(--text-primary)]">
-                Contrato Antigo
+                Empréstimo em andamento
               </h2>
               <p className="type-label text-[color:var(--text-muted)]">
-                Cadastro Manual
+                Para quem já te pagou parcelas
               </p>
             </div>
           </div>
@@ -495,7 +495,7 @@ const QuickContractInput: React.FC<QuickContractInputProps> = ({
                   <div className="flex items-center gap-2">
                     <History size={14} className={isLegacy ? 'text-amber-400' : 'text-[color:var(--text-muted)]'} />
                     <span className={`type-label ${isLegacy ? 'text-amber-300' : 'text-[color:var(--text-muted)]'}`}>
-                      Contrato Antigo {isLegacy && '(ativo)'}
+                      Empréstimo em andamento {isLegacy && '(ativo)'}
                     </span>
                   </div>
                   {legacyOpen ? <ChevronUp size={14} className="text-[color:var(--text-muted)]"/> : <ChevronDown size={14} className="text-[color:var(--text-muted)]"/>}

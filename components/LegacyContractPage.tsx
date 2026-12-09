@@ -9,10 +9,14 @@ import { fetchProfileByAuthUserId, getSupabase, parseSupabaseError, isValidCPF }
 import { Profile, Tenant } from '../types';
 import { useCompanyContext } from '../services/companyScope';
 import { calculateFinancials, formatCurrency, buildFreelancerDates } from '../utils/financials';
+import { getBrazilToday } from '../services/dateUtils';
+import { countDueUpTo, describeRecurrence, weekdayOfYMD } from '../utils/legacyDueDates';
 
 interface LegacyContractPageProps {
   onBack: () => void;
   onSuccess: () => void;
+  /** Devedor já selecionado ao abrir (vindo da lista de clientes ou do cadastro recém-feito). */
+  initialDebtorId?: string;
 }
 
 const maskCPF = (v: string) => {
@@ -28,7 +32,7 @@ const sectionCls = "bg-[color:var(--bg-elevated)] rounded-2xl p-4 md:p-6 border 
 
 const WEEKDAY_NAMES = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 
-const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSuccess }) => {
+const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSuccess, initialDebtorId }) => {
   const { activeCompanyId } = useCompanyContext();
   // Data
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -46,6 +50,8 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
   const [showNewDebtor, setShowNewDebtor] = useState(false);
   const [newDebtor, setNewDebtor] = useState({ full_name: '', email: '', phone_number: '', cpf: '' });
   const [cpfError, setCpfError] = useState('');
+  // Devedor já criado nesta sessão: se o contrato falhar, o retry reutiliza (não duplica).
+  const [createdDebtorId, setCreatedDebtorId] = useState<string | null>(null);
 
   // Valores
   const [amountInvested, setAmountInvested] = useState('');
@@ -61,8 +67,6 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
 
   // Vencimento
   const [frequency, setFrequency] = useState<'monthly' | 'weekly' | 'daily' | 'freelancer'>('monthly');
-  const [dueDay, setDueDay] = useState('10');
-  const [weekday, setWeekday] = useState(1);
   const [skipSaturday, setSkipSaturday] = useState(false);
   const [skipSunday, setSkipSunday] = useState(false);
   const [freelancerDates, setFreelancerDates] = useState<string[]>([]);
@@ -96,6 +100,29 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
     return parseInt(totalInstallments) || 1;
   }, [totalInstallments]);
 
+  // Só dá para marcar como pagas parcelas JÁ VENCIDAS (hoje = fuso São Paulo, BR-TZ-001).
+  const maxPaidAllowed = useMemo(() => {
+    if (!legacyFirstDueDate) return 0;
+    const limit = isBullet ? 600 : Math.min(totalParcelasGeradas, 360);
+    return countDueUpTo(getBrazilToday(), limit, {
+      firstDueDate: legacyFirstDueDate,
+      frequency,
+      skipSaturday,
+      skipSunday,
+      customDates: freelancerDates,
+    });
+  }, [legacyFirstDueDate, isBullet, totalParcelasGeradas, frequency, skipSaturday, skipSunday, freelancerDates]);
+
+  useEffect(() => {
+    if (legacyPaidCount > maxPaidAllowed) setLegacyPaidCount(maxPaidAllowed);
+  }, [maxPaidAllowed, legacyPaidCount]);
+
+  const recurrenceText = describeRecurrence(frequency, legacyFirstDueDate);
+  const fixedTotalBelowPrincipal =
+    calculationMode === 'manual' && !isBullet &&
+    (Number(installmentValue) || 0) > 0 && (Number(amountInvested) || 0) > 0 &&
+    (Number(installmentValue) || 0) * (parseInt(totalInstallments) || 0) < (Number(amountInvested) || 0);
+
   // Carregar dados ao montar
   useEffect(() => {
     const load = async () => {
@@ -124,6 +151,10 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
             .select('*')
             .eq('tenant_id', tenant.id);
           setProfiles(allProfiles || []);
+          if (initialDebtorId) {
+            const preselected = (allProfiles || []).find(p => p.id === initialDebtorId && p.role === 'debtor');
+            if (preselected) setMatchedDebtor(preselected);
+          }
         }
       } finally {
         setLoadingData(false);
@@ -138,57 +169,68 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
     return admin?.id || profiles[0]?.id || null;
   };
 
-  const handleConfirm = async (debtorId: string) => {
-    if (!currentTenant) return;
-    const investorId = getInvestorId();
-    if (!investorId) { setCreateError('Nenhum investidor encontrado.'); return; }
-
-    const principal = Number(amountInvested) || 0;
-    const nParcelas = isBullet ? 1 : parseInt(totalInstallments) || 0;
-
-    if (!principal || !nParcelas) {
-      setCreateError(isBullet ? 'Preencha o valor emprestado.' : 'Preencha o valor emprestado e o número de parcelas.');
-      return;
+  /** Valida o formulário INTEIRO (inclusive o devedor novo) antes de qualquer escrita no banco. */
+  const validateForm = (): string | null => {
+    if (!matchedDebtor && !createdDebtorId) {
+      if (!showNewDebtor || !newDebtor.full_name.trim()) return 'Selecione ou cadastre um devedor.';
+      const cpfDigits = newDebtor.cpf.replace(/\D/g, '');
+      if (cpfDigits && !isValidCPF(cpfDigits)) { setCpfError('CPF inválido'); return 'CPF do devedor inválido.'; }
     }
 
-    if (calculationMode === 'manual' && !financials.installmentValue) {
-      setCreateError('Preencha o valor da parcela.');
-      return;
+    const principal = Number(amountInvested);
+    if (!Number.isFinite(principal) || principal <= 0) return 'O valor emprestado deve ser maior que zero.';
+
+    if (!isBullet) {
+      const n = Number(totalInstallments);
+      if (!Number.isInteger(n) || n < 1 || n > 360) return 'O número de parcelas deve ser um número inteiro entre 1 e 360.';
+    }
+
+    if (calculationMode === 'manual') {
+      const v = Number(installmentValue);
+      if (!Number.isFinite(v) || v <= 0) return 'O valor da parcela deve ser maior que zero.';
     }
 
     if (calculationMode === 'auto' || calculationMode === 'interest_only') {
       const rate = Number(interestRate);
-      // Permite taxa 0 (contrato sem juros); só exige que o campo esteja preenchido e válido
-      if (interestRate.trim() === '' || isNaN(rate) || rate < 0) {
-        setCreateError('Preencha a taxa de juros (use 0 para contrato sem juros).');
-        return;
-      }
+      // Permite taxa 0 (contrato sem juros); só exige campo preenchido e não negativo
+      if (interestRate.trim() === '' || !Number.isFinite(rate)) return 'Preencha a taxa de juros (use 0 para contrato sem juros).';
+      if (rate < 0) return 'A taxa de juros não pode ser negativa.';
     }
 
-    if (!legacyFirstDueDate) {
-      setCreateError('Informe a data da 1ª parcela.');
-      return;
+    if (!legacyFirstDueDate) return 'Informe a data da 1ª parcela.';
+
+    if (!Number.isInteger(legacyPaidCount) || legacyPaidCount < 0) {
+      return isBullet ? 'Ciclos de juros já recebidos deve ser 0 ou mais.' : 'Parcelas já recebidas deve ser 0 ou mais.';
+    }
+    if (legacyPaidCount > maxPaidAllowed) {
+      return 'Só dá para marcar como pagas parcelas que já venceram. Reduza as parcelas já recebidas.';
     }
 
-    if (isBullet && (!Number.isInteger(legacyPaidCount) || legacyPaidCount < 0)) {
-      setCreateError('Ciclos de juros já recebidos deve ser 0 ou mais.');
-      return;
+    if (frequency === 'freelancer' && freelancerDates.length !== Number(totalInstallments)) {
+      return `Informe exatamente ${Number(totalInstallments)} datas para o modo livre.`;
     }
+    return null;
+  };
 
-    if (frequency === 'freelancer' && freelancerDates.length !== nParcelas) {
-      setCreateError(`Informe exatamente ${nParcelas} datas para o modo livre.`);
-      return;
-    }
+  const handleConfirm = async (debtorId: string) => {
+    if (!currentTenant) { setCreateError('Empresa não carregada. Recarregue a página.'); setCreating(false); return; }
+    const investorId = getInvestorId();
+    if (!investorId) { setCreateError('Nenhum investidor encontrado.'); setCreating(false); return; }
+
+    const principal = Number(amountInvested);
+    const nParcelas = isBullet ? 1 : Number(totalInstallments);
 
     setCreating(true);
     setCreateError('');
     const supabase = getSupabase();
-    if (!supabase) return;
+    if (!supabase) { setCreateError('Conexão com o banco indisponível.'); setCreating(false); return; }
 
     const sourceCapital = sourceType === 'own' ? principal : 0;
     const sourceProfit = sourceType === 'profit' ? principal : 0;
 
     const debtorName = matchedDebtor?.full_name || newDebtor.full_name || 'Cliente';
+    // O dia da semana vem da própria data da 1ª parcela (a RPC deriva os vencimentos dela).
+    const derivedWeekday = frequency === 'weekly' ? weekdayOfYMD(legacyFirstDueDate) : null;
 
     try {
       const { error } = await supabase.rpc('create_legacy_investment', {
@@ -199,7 +241,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
         p_amount_invested:    principal,
         p_source_capital:     sourceCapital,
         p_source_profit:      sourceProfit,
-        p_current_value:      financials.totalValue,
+        p_current_value:      Math.round(financials.totalValue * 100) / 100,
         p_interest_rate:      financials.interestRate,
         p_installment_value:  financials.installmentValue,
         p_total_installments: nParcelas,
@@ -211,7 +253,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
         p_company_id:         activeCompanyId || null,
         p_skip_saturday:      frequency === 'daily' ? skipSaturday : false,
         p_skip_sunday:        frequency === 'daily' ? skipSunday : false,
-        p_weekday:            frequency === 'weekly' ? weekday : null,
+        p_weekday:            derivedWeekday,
         p_custom_dates:       frequency === 'freelancer' ? freelancerDates : null,
         p_bullet_principal_mode: null,
       });
@@ -225,23 +267,22 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
   };
 
   const handleCreateDebtorAndConfirm = async () => {
-    if (!newDebtor.full_name || !currentTenant) return;
+    if (!currentTenant) return;
+    // Já criado numa tentativa anterior (contrato falhou depois): reutiliza, não duplica.
+    if (createdDebtorId) { await handleConfirm(createdDebtorId); return; }
 
     const cpfDigits = newDebtor.cpf.replace(/\D/g, '');
-    if (cpfDigits && !isValidCPF(cpfDigits)) {
-      setCpfError('CPF inválido');
-      return;
-    }
 
     setCreating(true);
     setCreateError('');
     setCpfError('');
     const supabase = getSupabase();
-    if (!supabase) return;
+    if (!supabase) { setCreateError('Conexão com o banco indisponível.'); setCreating(false); return; }
 
+    let newId: string;
     try {
       const { data, error } = await supabase.rpc('create_client_direct', {
-        p_full_name:    newDebtor.full_name,
+        p_full_name:    newDebtor.full_name.trim(),
         p_email:        newDebtor.email.trim() || null,
         p_role:         'debtor',
         p_phone_number: newDebtor.phone_number.trim() || null,
@@ -250,11 +291,14 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
         p_company_id:   activeCompanyId || null,
       });
       if (error) throw error;
-      await handleConfirm(data as string);
+      newId = data as string;
+      setCreatedDebtorId(newId);
     } catch (err: any) {
       setCreateError(parseSupabaseError(err));
       setCreating(false);
+      return;
     }
+    await handleConfirm(newId);
   };
 
   const resetForm = () => {
@@ -262,6 +306,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
     setDebtorSearch('');
     setShowNewDebtor(false);
     setNewDebtor({ full_name: '', email: '', phone_number: '', cpf: '' });
+    setCreatedDebtorId(null);
     setCpfError('');
     setAmountInvested('');
     setTotalInstallments('12');
@@ -270,8 +315,6 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
     setInstallmentValue('');
     setSourceType('own');
     setFrequency('monthly');
-    setDueDay('10');
-    setWeekday(1);
     setSkipSaturday(false);
     setSkipSunday(false);
     setFreelancerDates([]);
@@ -332,12 +375,14 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
   const hasDebtor = !!matchedDebtor;
 
   const handleSubmit = () => {
+    if (creating) return;
+    const validationError = validateForm();
+    if (validationError) { setCreateError(validationError); return; }
+    setCreateError('');
     if (matchedDebtor) {
       handleConfirm(matchedDebtor.id);
-    } else if (showNewDebtor && newDebtor.full_name) {
-      handleCreateDebtorAndConfirm();
     } else {
-      setCreateError('Selecione ou cadastre um devedor.');
+      handleCreateDebtorAndConfirm();
     }
   };
 
@@ -354,9 +399,9 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
         <div>
           <div className="flex items-center gap-2">
             <History size={16} className="text-amber-400" />
-            <h1 className="type-subheading uppercase text-[color:var(--text-primary)]">Contrato Antigo</h1>
+            <h1 className="type-subheading uppercase text-[color:var(--text-primary)]">Empréstimo em andamento</h1>
           </div>
-          <p className="type-label text-[color:var(--text-muted)]">Cadastro Manual</p>
+          <p className="type-label text-[color:var(--text-muted)]">Para quem já te pagou parcelas</p>
         </div>
       </div>
 
@@ -367,9 +412,9 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
         {matchedDebtor ? (
           <div className="flex items-center justify-between bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-2.5">
             <div className="flex items-center gap-2">
-              <CheckCircle2 size={15} className="text-emerald-400 shrink-0" />
+              <CheckCircle2 size={15} className="text-[color:var(--accent-positive)] shrink-0" />
               <div>
-                <p className="text-xs text-emerald-300 font-bold">{matchedDebtor.full_name}</p>
+                <p className="text-xs text-[color:var(--accent-positive)] font-bold">{matchedDebtor.full_name}</p>
                 {matchedDebtor.phone_number && (
                   <p className="text-[10px] text-[color:var(--text-muted)]">{matchedDebtor.phone_number}</p>
                 )}
@@ -389,7 +434,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
               <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[color:var(--text-muted)] pointer-events-none" />
               <input
                 ref={debtorInputRef}
-                className="w-full bg-[color:var(--bg-base)] border border-[color:var(--border-subtle)] rounded-xl pl-8 pr-3 py-2 text-white text-sm focus:border-teal-500 outline-none transition-all placeholder:text-[color:var(--text-faint)]"
+                className="w-full bg-[color:var(--bg-base)] border border-[color:var(--border-subtle)] rounded-xl pl-8 pr-3 py-2 text-[color:var(--text-primary)] text-sm focus:border-teal-500 outline-none transition-all placeholder:text-[color:var(--text-faint)]"
                 placeholder="Buscar cliente existente..."
                 value={debtorSearch}
                 onChange={e => { setDebtorSearch(e.target.value); setDebtorDropdownOpen(true); }}
@@ -416,7 +461,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
                       <User size={13} className="text-[color:var(--text-secondary)]" />
                     </div>
                     <div>
-                      <p className="text-xs text-white font-semibold">{p.full_name}</p>
+                      <p className="text-xs text-[color:var(--text-primary)] font-semibold">{p.full_name}</p>
                       {p.phone_number && <p className="text-[10px] text-[color:var(--text-muted)]">{p.phone_number}</p>}
                     </div>
                   </button>
@@ -515,14 +560,14 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div>
             <label className={labelCls}>Valor Emprestado (R$)</label>
-            <input type="number" inputMode="decimal" className={inputCls} value={amountInvested}
+            <input type="number" inputMode="decimal" min={0} className={inputCls} value={amountInvested}
               onChange={e => setAmountInvested(e.target.value)} placeholder="0.00" />
             <p className="text-[10px] text-[color:var(--text-muted)] mt-0.5">Quanto foi emprestado ao devedor</p>
           </div>
           {!isBullet && (
           <div>
             <label className={labelCls}>N. de Parcelas</label>
-            <input type="number" inputMode="numeric" className={inputCls} value={totalInstallments}
+            <input type="number" inputMode="numeric" min={1} max={360} step={1} className={inputCls} value={totalInstallments}
               onChange={e => { setTotalInstallments(e.target.value); setLegacyPaidCount(0); }} placeholder="12" />
           </div>
           )}
@@ -550,7 +595,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
               }}
               className={`flex-1 py-2 rounded-lg type-label flex items-center justify-center gap-1.5 transition-all text-xs ${
                 calculationMode === mode
-                  ? 'bg-[color:var(--bg-soft)] text-white shadow-sm'
+                  ? 'bg-[color:var(--bg-soft)] !text-[color:var(--text-primary)] shadow-sm'
                   : 'text-[color:var(--text-muted)] hover:text-[color:var(--text-secondary)]'
               }`}
             >
@@ -571,7 +616,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
             </div>
             {financials.installmentValue > 0 && (
               <div className="text-xs text-[color:var(--text-secondary)]">
-                Parcela estimada: <strong className="text-white">{formatCurrency(financials.installmentValue)}</strong>
+                Parcela estimada: <strong className="text-[color:var(--text-primary)]">{formatCurrency(financials.installmentValue)}</strong>
               </div>
             )}
           </div>
@@ -587,9 +632,15 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
                 onChange={e => setInstallmentValue(e.target.value)}
                 placeholder="0.00" />
             </div>
+            {fixedTotalBelowPrincipal && (
+              <div className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-[color:var(--accent-caution)]">
+                <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                O total a receber é menor que o valor emprestado.
+              </div>
+            )}
             {financials.interestRate > 0 && (
               <div className="text-xs text-[color:var(--text-secondary)]">
-                Taxa implicita: <strong className="text-white">{financials.interestRate.toFixed(2)}%</strong>
+                Taxa implicita: <strong className="text-[color:var(--text-primary)]">{financials.interestRate.toFixed(2)}%</strong>
               </div>
             )}
           </div>
@@ -623,7 +674,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
           <div className="bg-[color:var(--bg-base)] rounded-xl p-3 border border-[color:var(--border-subtle)] space-y-1">
             <div className="flex justify-between text-xs">
               <span className="text-[color:var(--text-muted)]">Saldo devedor</span>
-              <span className="text-white font-bold">{formatCurrency(Number(amountInvested) || 0)}</span>
+              <span className="text-[color:var(--text-primary)] font-bold">{formatCurrency(Number(amountInvested) || 0)}</span>
             </div>
             <div className="flex justify-between text-xs">
               <span className="text-[color:var(--text-muted)]">Para quitar no ciclo aberto</span>
@@ -635,7 +686,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
           <div className="bg-[color:var(--bg-base)] rounded-xl p-3 border border-[color:var(--border-subtle)] space-y-1">
             <div className="flex justify-between text-xs">
               <span className="text-[color:var(--text-muted)]">Total a receber</span>
-              <span className="text-white font-bold">{formatCurrency(financials.totalValue)}</span>
+              <span className="text-[color:var(--text-primary)] font-bold">{formatCurrency(financials.totalValue)}</span>
             </div>
             <div className="flex justify-between text-xs">
               <span className="text-[color:var(--text-muted)]">Lucro</span>
@@ -652,14 +703,14 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
           <button
             type="button"
             onClick={() => setSourceType('own')}
-            className={`flex-1 py-2 rounded-xl type-label transition-all ${sourceType === 'own' ? 'bg-teal-600 text-white' : 'bg-[color:var(--bg-base)] text-[color:var(--text-secondary)] border border-[color:var(--border-subtle)] hover:border-[color:var(--border-strong)]'}`}
+            className={`flex-1 py-2 rounded-xl type-label transition-all ${sourceType === 'own' ? 'bg-teal-600 !text-white' : 'bg-[color:var(--bg-base)] text-[color:var(--text-secondary)] border border-[color:var(--border-subtle)] hover:border-[color:var(--border-strong)]'}`}
           >
             Capital Proprio
           </button>
           <button
             type="button"
             onClick={() => setSourceType('profit')}
-            className={`flex-1 py-2 rounded-xl type-label transition-all ${sourceType === 'profit' ? 'bg-emerald-600 text-white' : 'bg-[color:var(--bg-base)] text-[color:var(--text-secondary)] border border-[color:var(--border-subtle)] hover:border-[color:var(--border-strong)]'}`}
+            className={`flex-1 py-2 rounded-xl type-label transition-all ${sourceType === 'profit' ? 'bg-emerald-600 !text-white' : 'bg-[color:var(--bg-base)] text-[color:var(--text-secondary)] border border-[color:var(--border-subtle)] hover:border-[color:var(--border-strong)]'}`}
           >
             Lucro Reinvestido
           </button>
@@ -686,7 +737,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
               title={isBullet && freq === 'freelancer' ? 'Bullet não usa frequência Livre' : undefined}
               className={`py-2 rounded-xl type-label flex flex-col items-center gap-1 transition-all text-[10px] ${
                 frequency === freq
-                  ? 'bg-teal-600 text-white'
+                  ? 'bg-teal-600 !text-white'
                   : 'bg-[color:var(--bg-base)] text-[color:var(--text-muted)] border border-[color:var(--border-subtle)] hover:border-[color:var(--border-strong)]'
               }`}
             >
@@ -696,28 +747,13 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
           ))}
         </div>
 
-        {/* Mensal: dia do mes */}
-        {frequency === 'monthly' && (
-          <div>
-            <label className={labelCls}>Dia do vencimento</label>
-            <select className={inputCls} value={dueDay} onChange={e => setDueDay(e.target.value)}>
-              {Array.from({ length: 31 }, (_, i) => i + 1).map(d => (
-                <option key={d} value={d}>{d}</option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        {/* Semanal: dia da semana */}
-        {frequency === 'weekly' && (
-          <div>
-            <label className={labelCls}>Dia da semana</label>
-            <select className={inputCls} value={weekday} onChange={e => setWeekday(Number(e.target.value))}>
-              {WEEKDAY_NAMES.map((name, i) => (
-                <option key={i} value={i}>{name}</option>
-              ))}
-            </select>
-          </div>
+        {/* Mensal/Semanal: o vencimento é derivado da data da 1ª parcela (Dados do empréstimo) */}
+        {(frequency === 'monthly' || frequency === 'weekly') && (
+          <p className="text-xs text-[color:var(--text-secondary)]">
+            {recurrenceText
+              ? <strong className="text-[color:var(--text-primary)]">{recurrenceText}</strong>
+              : 'O dia do vencimento vem da data da 1ª parcela, informada abaixo.'}
+          </p>
         )}
 
         {/* Diario: skip weekends */}
@@ -763,7 +799,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
                   }}
                   className={`type-label px-3 py-1.5 rounded-lg border transition-all text-xs ${
                     freelancerInterval === opt.days
-                      ? 'bg-teal-600 border-teal-600 text-white'
+                      ? 'bg-teal-600 border-teal-600 !text-white'
                       : 'bg-[color:var(--bg-base)] border-[color:var(--border-subtle)] text-[color:var(--text-muted)] hover:border-[color:var(--border-strong)]'
                   }`}
                 >
@@ -775,7 +811,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
                 <input
                   type="number"
                   min={1}
-                  className="w-12 bg-[color:var(--bg-base)] border border-[color:var(--border-subtle)] rounded-lg px-2 py-1 text-xs text-center text-white outline-none focus:border-teal-500"
+                  className="w-12 bg-[color:var(--bg-base)] border border-[color:var(--border-subtle)] rounded-lg px-2 py-1 text-xs text-center text-[color:var(--text-primary)] outline-none focus:border-teal-500"
                   value={freelancerInterval}
                   onChange={e => setFreelancerInterval(Math.max(1, parseInt(e.target.value) || 1))}
                 />
@@ -786,7 +822,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
                     const dates = buildFreelancerDates(parseInt(totalInstallments) || 1, legacyFirstDueDate, freelancerInterval);
                     setFreelancerDates(dates);
                   }}
-                  className="type-label px-2 py-1 bg-teal-600 hover:bg-teal-500 text-white rounded-lg transition-all text-xs"
+                  className="type-label px-2 py-1 bg-teal-600 hover:bg-teal-500 !text-white rounded-lg transition-all text-xs"
                 >
                   Aplicar
                 </button>
@@ -804,7 +840,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
                       <span className="text-[10px] text-[color:var(--text-muted)] w-5 text-right">#{idx + 1}</span>
                       <input
                         type="date"
-                        className="flex-1 bg-[color:var(--bg-base)] border border-[color:var(--border-subtle)] rounded-lg px-2 py-1 text-xs text-white outline-none focus:border-teal-500"
+                        className="flex-1 bg-[color:var(--bg-base)] border border-[color:var(--border-subtle)] rounded-lg px-2 py-1 text-xs text-[color:var(--text-primary)] outline-none focus:border-teal-500"
                         value={dateStr}
                         onChange={e => {
                           const updated = [...freelancerDates];
@@ -824,7 +860,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
       {/* Secao 6: Dados do Contrato Antigo */}
       <div className={sectionCls}>
         <p className="type-label text-amber-400 flex items-center gap-1.5">
-          <History size={12} /> Dados do Contrato Antigo
+          <History size={12} /> Dados do empréstimo em andamento
         </p>
         <div>
           <label className={labelCls}>Data da 1a Parcela *</label>
@@ -840,9 +876,12 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
         {legacyFirstDueDate && isBullet && (
           <div>
             <label className={labelCls}>Ciclos de juros já recebidos</label>
-            <input type="number" inputMode="numeric" min={0} step={1} className={inputCls}
+            <input type="number" inputMode="numeric" min={0} max={maxPaidAllowed} step={1} className={inputCls}
               value={legacyPaidCount}
-              onChange={e => setLegacyPaidCount(Math.max(0, parseInt(e.target.value) || 0))} />
+              onChange={e => setLegacyPaidCount(Math.min(maxPaidAllowed, Math.max(0, parseInt(e.target.value) || 0)))} />
+            <p className="text-[10px] text-[color:var(--text-muted)] mt-1">
+              Só dá para marcar como pagas parcelas que já venceram (até {maxPaidAllowed} ciclo{maxPaidAllowed === 1 ? '' : 's'} desde a data da 1ª parcela).
+            </p>
             <p className="text-[10px] text-amber-400 mt-1">
               {legacyPaidCount > 0
                 ? <>Ciclos 1 a {legacyPaidCount} → <strong>JUROS PAGOS</strong> · Ciclo {legacyPaidCount + 1} → <strong>EM ABERTO</strong></>
@@ -859,11 +898,15 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
             <input
               type="range"
               min={0}
-              max={totalParcelasGeradas}
+              max={maxPaidAllowed}
               value={legacyPaidCount}
-              onChange={e => setLegacyPaidCount(Number(e.target.value))}
+              onChange={e => setLegacyPaidCount(Math.min(maxPaidAllowed, Number(e.target.value)))}
               className="w-full accent-amber-500"
             />
+            <p className="text-[10px] text-[color:var(--text-muted)] mt-1">
+              Só dá para marcar como pagas parcelas que já venceram
+              {maxPaidAllowed < totalParcelasGeradas ? ` (até ${maxPaidAllowed} de ${totalParcelasGeradas} até hoje).` : '.'}
+            </p>
             {legacyPaidCount > 0 && (
               <p className="text-[10px] text-amber-400 mt-1">
                 Parcelas 1 a {legacyPaidCount} → <strong>PAGAS</strong> · Parcelas {legacyPaidCount + 1} a {totalParcelasGeradas} → <strong>PENDENTES</strong>
@@ -886,7 +929,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
 
       {/* Erro */}
       {createError && (
-        <div className="flex items-start gap-2 p-3 bg-red-900/20 border border-red-900/30 rounded-xl text-xs text-red-400">
+        <div className="flex items-start gap-2 p-3 bg-red-900/20 border border-red-900/30 rounded-xl text-xs text-[color:var(--accent-danger)]">
           <AlertTriangle size={14} className="mt-0.5 shrink-0" />{createError}
         </div>
       )}
@@ -895,7 +938,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
       <button
         onClick={handleSubmit}
         disabled={creating || (!hasDebtor && !(showNewDebtor && newDebtor.full_name))}
-        className="w-full bg-teal-600 hover:bg-teal-500 disabled:opacity-50 disabled:cursor-not-allowed text-white py-3.5 rounded-2xl type-label flex items-center justify-center gap-2 transition-all"
+        className="w-full bg-teal-600 hover:bg-teal-500 disabled:opacity-50 disabled:cursor-not-allowed !text-white py-3.5 rounded-2xl type-label flex items-center justify-center gap-2 transition-all"
       >
         {creating ? <><Loader2 size={16} className="animate-spin" /> Criando...</> : <><CheckCircle2 size={16} /> Confirmar e Criar Contrato</>}
       </button>
