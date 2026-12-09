@@ -16,6 +16,7 @@ import DailyCollectionView from './components/DailyCollectionView';
 import CadernetaBullet from './components/dashboard/CadernetaBullet';
 import LegacyContractPage from './components/LegacyContractPage';
 import HelpCenter from './components/help/HelpCenter';
+import WhatsNewHost, { openWhatsNew } from './components/whatsnew/WhatsNewHost';
 import TopClientes from './components/TopClientes';
 import CompanySwitcher from './components/CompanySwitcher';
 import CompanyScopeGate from './components/CompanyScopeGate';
@@ -71,6 +72,7 @@ import {
   Trophy,
   Crown,
   CircleHelp,
+  Sparkles,
 } from 'lucide-react';
 
 const getTrialDaysLeft = (trial_ends_at: string): number => {
@@ -370,6 +372,22 @@ const Layout: React.FC<LayoutProps> = ({
               </div>
             )}
           </button>
+
+          {userRole === 'admin' && (
+            <button
+              onClick={() => { openWhatsNew(); setMobileMenuOpen(false); }}
+              title={collapsed ? 'Novidades' : undefined}
+              className={`${btnBase} ${collapsed ? btnCollapsed : btnExpanded} ${inactiveClass}`}
+            >
+              <Sparkles size={20} className="shrink-0" />
+              {!collapsed && (
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-semibold">Novidades</div>
+                  <div className="text-[0.68rem] uppercase tracking-[0.18em] text-[color:var(--text-faint)]">O que mudou no app</div>
+                </div>
+              )}
+            </button>
+          )}
 
           <button
             onClick={() => handleViewChange(AppView.SETTINGS)}
@@ -1303,6 +1321,9 @@ const App: React.FC = () => {
             <PlatformOwnerPanel />
           )}
         </Layout>
+        {profile?.role === 'admin' && profile.id && (
+          <WhatsNewHost profileId={profile.id} profileCreatedAt={profile.created_at} />
+        )}
       </CompanyContextProvider>
       </AppLockGate>
     </Router>
