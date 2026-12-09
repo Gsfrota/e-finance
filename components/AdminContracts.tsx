@@ -2143,7 +2143,8 @@ const AdminContracts: React.FC<AdminContractsProps> = ({
         </div>
         <div className="flex flex-col sm:flex-row gap-4 w-full md:w-auto">
             <button onClick={() => onNavigate ? onNavigate(AppView.LEGACY_CONTRACT) : setIsNLContractOpen(true)} className="inline-flex items-center justify-center gap-2 rounded-full border border-white/10 bg-white/[0.05] px-6 py-3 text-sm font-semibold text-[color:var(--text-primary)] transition-all hover:bg-white/[0.08]">
-                <History size={16} className="text-[color:var(--accent-caution)]"/> Contrato Antigo
+                <History size={16} className="text-[color:var(--accent-caution)]"/>
+                <span className="flex flex-col items-start leading-tight"><span>Empréstimo em andamento</span><span className="text-[10px] font-normal text-[color:var(--text-muted)]">Para quem já te pagou parcelas</span></span>
             </button>
 <button onClick={handleOpenWizard} className="inline-flex items-center justify-center gap-2 rounded-full bg-[color:var(--accent-brass)] px-6 py-3 text-sm font-semibold text-[color:var(--text-on-accent)] transition-all hover:bg-[color:var(--accent-brass-strong)]">
                 <PlusCircle size={16} /> Novo Contrato

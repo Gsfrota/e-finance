@@ -20,7 +20,8 @@ import {
   DollarSign,
   Calendar,
   Loader2,
-  Save
+  Save,
+  History
 } from 'lucide-react';
 import { InstallmentFormScreen, getInstallmentModInfo, ModBadge } from './InstallmentDetailFlow';
 
@@ -201,9 +202,10 @@ const InstallmentCard: React.FC<InstallmentCardProps> = ({
 interface AdminUserDetailsProps {
   userId: string;
   onBack: () => void;
+  onLaunchLegacy?: (userId: string) => void;
 }
 
-const AdminUserDetails: React.FC<AdminUserDetailsProps> = ({ userId, onBack }) => {
+const AdminUserDetails: React.FC<AdminUserDetailsProps> = ({ userId, onBack, onLaunchLegacy }) => {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [tenant, setTenant] = useState<Tenant | null>(null);
   const [balanceView, setBalanceView] = useState<InvestorBalanceView | null>(null);
@@ -349,6 +351,11 @@ const AdminUserDetails: React.FC<AdminUserDetailsProps> = ({ userId, onBack }) =
                 <span className="text-[color:var(--text-secondary)] font-mono bg-[color:var(--bg-base)] px-2 py-0.5 rounded border border-[color:var(--border-subtle)]">CPF: {profile?.cpf || '---'}</span>
                 <span className="text-[color:var(--text-muted)]">{profile?.email}</span>
               </div>
+              {profile?.role === 'debtor' && onLaunchLegacy && (
+                <button onClick={() => onLaunchLegacy(userId)} className="mt-3 mr-2 inline-flex items-center gap-2 rounded-full border border-[color:var(--border-subtle)] bg-[color:var(--bg-base)] px-3 py-1 type-label text-[color:var(--accent-caution)] hover:bg-[color:var(--bg-soft)] transition-colors">
+                  <History size={14} /> Lançar empréstimo em andamento
+                </button>
+              )}
               <div className="mt-3 inline-flex items-center gap-2 bg-[color:var(--bg-base)]/50 border border-[color:var(--border-subtle)] px-3 py-1 rounded-full">
                 <span className="type-label text-[color:var(--text-muted)]">Trust Score</span>
                 <span className={`text-sm font-semibold ${stats.trustScore === 'A+' || stats.trustScore === 'A' ? 'text-emerald-400' : stats.trustScore === 'B' ? 'text-[color:var(--accent-caution)]' : 'text-red-400'}`}>
