@@ -4,7 +4,7 @@ import { getSupabase } from './supabase';
 
 export type PushSupport = 'ok' | 'ios-needs-install' | 'unsupported' | 'no-key';
 
-export const VAPID_PUBLIC_KEY: string = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined) || '';
+export const VAPID_PUBLIC_KEY: string = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined) || 'BKs2AG3kTpGn3NQBRh3J9JlmBFoRyKOAQakwGcGnCPY36_8qRqM4aX8FlPpLmk6pFw-ld3JPUa9ITvuNKdDmfnQ';
 
 export function isIos(nav: { userAgent?: string; platform?: string; maxTouchPoints?: number } = navigator): boolean {
   const ua = nav.userAgent || '';
