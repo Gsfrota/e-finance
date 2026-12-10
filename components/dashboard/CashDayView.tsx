@@ -46,7 +46,10 @@ export const CashDayView: React.FC<Props> = ({ tenantId }) => {
   const [rows, setRows] = useState<CashTxRow[]>([]);
   const [inv, setInv] = useState<Record<number, { company_id: string | null; payer_id: string | null; name: string }>>({});
   const [instNum, setInstNum] = useState<Record<string, number>>({});
-  const [loading, setLoading] = useState(true);
+  const [loadingState, setLoading] = useState(true);
+  const [loadedDay, setLoadedDay] = useState<string | null>(null);
+  // enquanto as linhas na tela forem de outro dia, trata como carregando (evita piscar "R$ 0,00" ao trocar de dia)
+  const loading = loadingState || loadedDay !== day;
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<CashMethodKey | null>(null);
 
@@ -107,7 +110,7 @@ export const CashDayView: React.FC<Props> = ({ tenantId }) => {
       } catch (err: any) {
         if (!cancelled) { setError(err?.message || 'Não consegui carregar o caixa.'); setRows([]); }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) { setLoading(false); setLoadedDay(day); }
       }
     })();
     return () => { cancelled = true; };
