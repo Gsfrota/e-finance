@@ -7,6 +7,7 @@ import { useCompanyContext } from '../services/companyScope';
 import { InstallmentsTable } from './dashboard/DashboardWidgets';
 import { CollectionDashboard } from './dashboard/CollectionDashboard';
 import { SalaryDashboard } from './dashboard/SalaryDashboard';
+import { CashDayView } from './dashboard/CashDayView';
 import { getBrazilToday, isoToBrazilYMD, addDaysBR } from '../services/dateUtils';
 import {
   InstallmentDetailScreen,
@@ -33,6 +34,7 @@ import {
   CheckCircle2,
   Clock,
   BookOpen,
+  Banknote,
 } from 'lucide-react';
 
 interface AdminHomeProps {
@@ -227,7 +229,8 @@ const AdminHome: React.FC<AdminHomeProps> = ({ tenant, profile, onNavigate, onNe
   const [selectedContractId, setSelectedContractId] = useState<number | null>(null);
   const [selectedInstallment, setSelectedInstallment] = useState<LoanInstallment | null>(null);
   const [installmentAction, setInstallmentAction] = useState<InstallmentAction>(null);
-  const [activeTab, setActiveTab] = useState<'home' | 'receivables' | 'collection' | 'inadimplentes' | 'salary'>('home');
+  const [activeTab, setActiveTab] = useState<'home' | 'receivables' | 'collection' | 'inadimplentes' | 'salary' | 'caixa'>(() =>
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('open') === 'caixa' ? 'caixa' : 'home');
   const [collectionKey, setCollectionKey] = useState(0);
   const [collectionBucket, setCollectionBucket] = useState<'today' | 'overdue'>('today');
 
@@ -840,6 +843,7 @@ const AdminHome: React.FC<AdminHomeProps> = ({ tenant, profile, onNavigate, onNe
     { icon: Zap,           label: 'Empréstimo',           onClick: () => onNewContract(),                                                                                    variant: 'default' as const },
     { icon: TrendingUp,    label: 'Salário',              onClick: () => setActiveTab('salary'),                                                                             variant: 'default' as const },
     { icon: Wallet,        label: 'Recebimentos',         onClick: () => { setCollectionBucket('today'); setCollectionKey(k => k + 1); setActiveTab('collection'); },         variant: 'default' as const },
+    { icon: Banknote,      label: 'Caixa do dia',         onClick: () => setActiveTab('caixa'),                                                                                variant: 'default' as const },
     { icon: BarChart3,     label: 'Relatórios',           onClick: () => onNavigate(AppView.DASHBOARD),                                                                      variant: 'default' as const },
     { icon: CalendarRange, label: 'Análise Mensal',       onClick: () => onNavigateDashboardMonthly?.(),                                                                     variant: 'default' as const },
     { icon: BarChart3,     label: 'Por Tipos',            onClick: () => onNavigateDashboardYield?.(),                                                                        variant: 'default' as const },
@@ -875,6 +879,16 @@ const AdminHome: React.FC<AdminHomeProps> = ({ tenant, profile, onNavigate, onNe
             <ArrowLeft size={16} /> Voltar
           </button>
           <CollectionDashboard key={collectionKey} initialBucket={collectionBucket} installments={installments} onUpdate={refetch} tenant={tenant} />
+        </div>
+      )}
+
+      {/* ── Aba: Caixa do dia ─────────────────────────────────────────────── */}
+      {activeTab === 'caixa' && (
+        <div className="space-y-4">
+          <button onClick={() => setActiveTab('home')} className="flex items-center gap-2 text-sm font-semibold px-1 py-2 transition-colors" style={{ color: 'var(--text-muted)' }}>
+            <ArrowLeft size={16} /> Voltar
+          </button>
+          <CashDayView tenantId={tenant?.id} />
         </div>
       )}
 

@@ -18,6 +18,18 @@ export interface WhatsNewRelease {
 /** Mais nova primeiro. Ao publicar novidades, adicione uma release NO TOPO. */
 export const CHANGELOG: WhatsNewRelease[] = [
   {
+    id: '2026-12-10b',
+    date: '10/12/2026',
+    title: 'Caixa do dia',
+    items: [
+      {
+        title: 'Caixa do dia',
+        description: 'Na tela inicial, toque em Caixa do dia para ver quanto entrou hoje, ontem ou em outra data, separado em Dinheiro e PIX.',
+        icon: 'sparkles',
+      },
+    ],
+  },
+  {
     id: '2026-12-10',
     date: '10/12/2026',
     title: 'Feriados',
