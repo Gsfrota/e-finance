@@ -7,6 +7,9 @@
 -- Pre-requisitos ja em producao: v55 (assert_admin_or_service, assert_tenant_is_mine),
 -- v57a/v57a1 (company_holidays, _holiday_guard_company, skip_holidays).
 --
+-- DESVIO DO CARTAO (item 2): ver a secao 'DECISAO sobre p_skip_holidays' abaixo (RPC auxiliar
+-- em vez de parametro nativo). O gerente decide se quer o parametro nativo.
+--
 --  1. companies.city / companies.state (UF)         (colunas novas, NULL = sem cidade)
 --  2. holiday_calendar                               (sugestoes; RLS ligada, ZERO policies)
 --     Seed: nacionais 2026-2027 (Carnaval e Corpus Christi como 'optional'),
@@ -113,7 +116,6 @@ ON CONFLICT DO NOTHING;
 CREATE OR REPLACE FUNCTION public.upcoming_company_holidays(p_company_id uuid, p_days integer DEFAULT 60)
  RETURNS jsonb
  LANGUAGE plpgsql
- STABLE
  SECURITY DEFINER
  SET search_path TO 'public', 'auth'
 AS $function$
@@ -180,7 +182,6 @@ $function$;
 CREATE OR REPLACE FUNCTION public.list_company_holidays(p_company_id uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
- STABLE
  SECURITY DEFINER
  SET search_path TO 'public', 'auth'
 AS $function$

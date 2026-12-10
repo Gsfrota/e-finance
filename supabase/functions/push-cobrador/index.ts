@@ -92,9 +92,9 @@ async function loadHolidayItems(tenantId: string): Promise<HolidayItem[]> {
     if (e) { console.warn('[push-cobrador] feriados indisponíveis', e.message); return []; }
     for (const it of (data?.items ?? [])) out.push(it);
   }
-  // Feriado já confirmado em QUALQUER empresa do tenant não é oferecido de novo (evita aviso repetido).
-  const confirmed = new Set(out.filter((i) => i.status === 'confirmed').map((i) => String(i.date).slice(0, 10)));
-  return out.filter((i) => !confirmed.has(String(i.date).slice(0, 10)));
+  // Sem filtro por empresa: avisa enquanto ALGUMA empresa ainda tiver a data como sugerida
+  // (a deduplicação por data+nome e o filtro de status ficam em buildHolidayEveMessage).
+  return out;
 }
 
 async function runCron() {

@@ -68,6 +68,11 @@ describe('push: véspera de feriado não confirmado', () => {
     expect(buildHolidayEveMessage({ ...base, items: [h('2026-12-09', 'X')] })).toBeNull();
     expect(buildHolidayEveMessage({ ...base, items: [] })).toBeNull();
   });
+  it('multi-empresa: uma confirmou, outra não -> ainda avisa; todas confirmaram -> não avisa', () => {
+    const base = { todayYmd: '2026-12-07', weekday: 1 };
+    expect(buildHolidayEveMessage({ ...base, items: [h('2026-12-08', 'X', 'confirmed'), h('2026-12-08', 'X', 'suggested')] })).not.toBeNull();
+    expect(buildHolidayEveMessage({ ...base, items: [h('2026-12-08', 'X', 'confirmed'), h('2026-12-08', 'X', 'confirmed')] })).toBeNull();
+  });
   it('sexta cobre a segunda e nomeia o dia', () => {
     const m = buildHolidayEveMessage({ todayYmd: '2026-12-11', weekday: 5, items: [h('2026-12-14', 'Feriado Y')] });
     expect(m!.body).toBe('segunda (14/12) é feriado (Feriado Y). Quer pular as cobranças? Toque para confirmar');

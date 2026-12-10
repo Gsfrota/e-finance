@@ -5,7 +5,8 @@
 -- Tudo roda numa transacao implicita e termina em RAISE EXCEPTION, entao NADA persiste
 -- (a requisicao devolve erro com o relatorio 'V57B_DRYRUN_OK ...'). Se aparecer outro
 -- erro, e falha real. Roda como service/postgres (guards v55 deixam passar backend de confianca).
--- Usa a 1a empresa existente e altera city/state SO dentro da transacao.
+-- Usa a 1a empresa existente: altera city/state e faz confirm + revert de um feriado de teste
+-- (confirm_company_holiday DESLOCA parcelas de verdade dentro da transacao; tudo some no rollback).
 -- ============================================================================
 DO $dry$
 DECLARE
@@ -53,10 +54,11 @@ BEGIN
   IF v_today <= DATE '2027-12-08' AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r->'items') e WHERE e->>'scope'='city' AND e->>'date'='2027-12-08') THEN
     RAISE EXCEPTION 'T5 faltou municipal 2027-12-08';
   END IF;
-  IF EXISTS (SELECT 1 FROM jsonb_array_elements(r->'items') e WHERE e->>'status' <> 'suggested') THEN
-    RAISE EXCEPTION 'T5 algo veio confirmado sem ninguem confirmar';
+  IF (SELECT count(*) FROM jsonb_array_elements(r->'items') e WHERE e->>'status' = 'confirmed')
+     <> (SELECT count(*) FROM public.company_holidays ch WHERE ch.company_id = v_company AND ch.status = 'confirmed' AND ch.holiday_date BETWEEN v_today AND v_today + 400) THEN
+    RAISE EXCEPTION 'T5 status confirmed nao bate com company_holidays';
   END IF;
-  rep := rep || format('T5 ok (%s itens, tudo suggested); ', jsonb_array_length(r->'items'));
+  rep := rep || format('T5 ok (%s itens, confirmed bate com company_holidays); ', jsonb_array_length(r->'items'));
 
   -- T6 outra cidade do RN nao ve o municipal de Pau dos Ferros
   UPDATE public.companies SET city = 'Mossoro', state = 'RN' WHERE id = v_company;
