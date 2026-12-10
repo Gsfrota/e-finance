@@ -160,7 +160,7 @@ export const CashDayView: React.FC<Props> = ({ tenantId }) => {
         {!loading && !error && <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>{summary.count} pagamento{summary.count !== 1 ? 's' : ''}</p>}
       </div>
 
-      {error && (
+      {error && !loading && (
         <div className="rounded-2xl px-4 py-3 text-sm" style={{ background: 'rgba(198,126,105,0.12)', color: 'var(--accent-danger)' }}>
           Não consegui carregar o caixa. Tente de novo em instantes.
         </div>
