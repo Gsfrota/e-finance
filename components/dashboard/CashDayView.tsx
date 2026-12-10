@@ -43,16 +43,23 @@ export const CashDayView: React.FC<Props> = ({ tenantId }) => {
         const supabase = getSupabase();
         if (!supabase) throw new Error('sem conexão');
         const { startISO, endISO } = dayWindowUTC(day);
-        let q = supabase.from('payment_transactions')
-          .select('id,investment_id,installment_id,transaction_type,amount,payment_method,receipt_id,created_at')
-          .in('transaction_type', TYPES)
-          .gte('created_at', startISO).lt('created_at', endISO)
-          .order('created_at', { ascending: false })
-          .limit(2000);
-        if (tenantId) q = q.eq('tenant_id', tenantId);
-        const { data, error: e1 } = await q;
-        if (e1) throw e1;
-        const txs = (data || []) as CashTxRow[];
+        // Pagina de 1000 em 1000: o servidor corta respostas grandes (max-rows) sem avisar.
+        const PAGE = 1000;
+        const txs: CashTxRow[] = [];
+        for (let from = 0; ; from += PAGE) {
+          let q = supabase.from('payment_transactions')
+            .select('id,investment_id,installment_id,transaction_type,amount,payment_method,receipt_id,created_at')
+            .in('transaction_type', TYPES)
+            .gte('created_at', startISO).lt('created_at', endISO)
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: false })
+            .range(from, from + PAGE - 1);
+          if (tenantId) q = q.eq('tenant_id', tenantId);
+          const { data, error: e1 } = await q;
+          if (e1) throw e1;
+          txs.push(...((data || []) as CashTxRow[]));
+          if (!data || data.length < PAGE) break;
+        }
 
         const invIds = Array.from(new Set(txs.map(t => t.investment_id)));
         const instIds = Array.from(new Set(txs.map(t => t.installment_id).filter(Boolean) as string[]));
@@ -60,17 +67,20 @@ export const CashDayView: React.FC<Props> = ({ tenantId }) => {
         const invMap: Record<number, InvInfo> = {};
         const payerIds = new Set<string>();
         for (const ids of chunk(invIds, 150)) {
-          const { data: d } = await supabase.from('investments').select('id,company_id,payer_id,asset_name').in('id', ids);
+          const { data: d, error: eInv } = await supabase.from('investments').select('id,company_id,payer_id,asset_name').in('id', ids);
+          if (eInv) throw eInv;
           (d || []).forEach((i: any) => { invMap[i.id] = { company_id: i.company_id ?? null, payer_id: i.payer_id ?? null, name: i.asset_name || '' }; if (i.payer_id) payerIds.add(i.payer_id); });
         }
         const names: Record<string, string> = {};
         for (const ids of chunk(Array.from(payerIds), 150)) {
-          const { data: d } = await supabase.from('profiles').select('id,full_name').in('id', ids);
+          const { data: d, error: eProf } = await supabase.from('profiles').select('id,full_name').in('id', ids);
+          if (eProf) throw eProf;
           (d || []).forEach((p: any) => { names[p.id] = p.full_name; });
         }
         const nums: Record<string, number> = {};
         for (const ids of chunk(instIds, 150)) {
-          const { data: d } = await supabase.from('loan_installments').select('id,number').in('id', ids);
+          const { data: d, error: eInst } = await supabase.from('loan_installments').select('id,number').in('id', ids);
+          if (eInst) throw eInst;
           (d || []).forEach((i: any) => { nums[i.id] = i.number; });
         }
         (Object.values(invMap) as InvInfo[]).forEach(v => { v.name = (v.payer_id && names[v.payer_id]) || v.name || 'Cliente'; });
@@ -124,7 +134,7 @@ export const CashDayView: React.FC<Props> = ({ tenantId }) => {
       </div>
 
       <div className="panel-card rounded-[1.6rem] px-5 py-5">
-        <p className="type-label" style={{ color: 'var(--text-muted)' }}>Entrou {dayLabel} ({fmtDay(day)})</p>
+        <p className="type-label" style={{ color: 'var(--text-muted)' }}>Entrou {dayLabel}{dayLabel !== fmtDay(day) ? ` (${fmtDay(day)})` : ''}</p>
         <p className="text-3xl font-black mt-1" style={{ color: 'var(--text-primary)' }} data-testid="caixa-total">{fmt(summary.total)}</p>
         <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>{summary.count} pagamento{summary.count !== 1 ? 's' : ''}</p>
       </div>

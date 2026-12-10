@@ -82,7 +82,7 @@ describe('getMonthRangeBR — a janela dos KPIs "esperado/recebido do mês"', ()
   });
 });
 
-describe('addDaysBR — depende do fuso do BROWSER, não do Brasil', () => {
+describe('addDaysBR — independe do fuso do aparelho', () => {
   const originalTZ = process.env.TZ;
   afterEach(() => {
     process.env.TZ = originalTZ;
@@ -95,18 +95,14 @@ describe('addDaysBR — depende do fuso do BROWSER, não do Brasil', () => {
     expect(addDaysBR('2026-03-01', -1)).toBe('2026-02-28');
   });
 
-  it('num browser em UTC ou a leste, o resultado sai UM DIA ATRASADO', () => {
-    // BUG CONFIRMADO (BR-TZ-001): dateUtils.ts:54 constrói
-    //   new Date(y, m - 1, d + days)   ← meia-noite no fuso do HOST
-    // e só depois formata em BRT. Se o host não for UTC-3, a meia-noite local
-    // convertida para BRT cai no dia anterior. addDaysBR alimenta as pills
-    // "A COBRAR 3d/6d/15d/30d" (DashboardWidgets.tsx:201-219): num usuário
-    // acessando de fuso UTC+ a janela de cobrança fecha um dia cedo.
-    // Correto seria montar a data já em BRT (Date.UTC(y, m-1, d+days, 12)).
+  it('em aparelho com fuso UTC ou a leste o resultado é o mesmo (BR-TZ-001 corrigido)', () => {
+    // Antes: new Date(y, m-1, d+days) (meia-noite local) saía um dia atrasado
+    // fora de UTC-3. Agora a soma é aritmética de calendário em UTC.
     process.env.TZ = 'UTC';
-    expect(addDaysBR('2026-08-31', 1)).toBe('2026-08-31');
+    expect(addDaysBR('2026-08-31', 1)).toBe('2026-09-01');
+    expect(addDaysBR('2026-12-09', -1)).toBe('2026-12-08');
 
     process.env.TZ = 'Asia/Tokyo';
-    expect(addDaysBR('2026-08-31', 1)).toBe('2026-08-31');
+    expect(addDaysBR('2026-08-31', 1)).toBe('2026-09-01');
   });
 });
