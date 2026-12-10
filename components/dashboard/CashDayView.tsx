@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Banknote, Loader2, Wallet } from 'lucide-react';
 import { getSupabase } from '../../services/supabase';
 import { useCompanyContext } from '../../services/companyScope';
@@ -25,9 +25,24 @@ const TYPES = ['payment', 'avulso', 'bullet_interest', 'bullet_settlement', 'sur
 
 export const CashDayView: React.FC<Props> = ({ tenantId }) => {
   const { activeCompanyId } = useCompanyContext();
-  const today = useMemo(() => getBrazilToday(), []);
+  const [today, setToday] = useState(() => getBrazilToday());
+  const todayRef = useRef(today);
   const yesterday = useMemo(() => addDaysBR(today, -1), [today]);
   const [day, setDay] = useState(today);
+  useEffect(() => {
+    const refresh = () => {
+      const t = getBrazilToday();
+      const prev = todayRef.current;
+      if (t === prev) return;
+      todayRef.current = t;
+      setToday(t);
+      setDay(d => (d === prev ? t : d));
+    };
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    const id = window.setInterval(refresh, 60_000);
+    return () => { document.removeEventListener('visibilitychange', refresh); window.removeEventListener('focus', refresh); window.clearInterval(id); };
+  }, []);
   const [rows, setRows] = useState<CashTxRow[]>([]);
   const [inv, setInv] = useState<Record<number, { company_id: string | null; payer_id: string | null; name: string }>>({});
   const [instNum, setInstNum] = useState<Record<string, number>>({});
@@ -138,8 +153,8 @@ export const CashDayView: React.FC<Props> = ({ tenantId }) => {
 
       <div className="panel-card rounded-[1.6rem] px-5 py-5">
         <p className="type-label" style={{ color: 'var(--text-muted)' }}>Entrou {dayLabel}{dayLabel !== fmtDay(day) ? ` (${fmtDay(day)})` : ''}</p>
-        <p className="text-3xl font-black mt-1" style={{ color: 'var(--text-primary)' }} data-testid="caixa-total">{fmt(summary.total)}</p>
-        <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>{summary.count} pagamento{summary.count !== 1 ? 's' : ''}</p>
+        <p className="text-3xl font-black mt-1" style={{ color: 'var(--text-primary)' }} data-testid="caixa-total">{loading || error ? '—' : fmt(summary.total)}</p>
+        {!loading && !error && <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>{summary.count} pagamento{summary.count !== 1 ? 's' : ''}</p>}
       </div>
 
       {error && (
@@ -150,7 +165,7 @@ export const CashDayView: React.FC<Props> = ({ tenantId }) => {
 
       {loading ? (
         <div className="flex justify-center py-8"><Loader2 className="animate-spin" size={22} style={{ color: 'var(--text-muted)' }} /></div>
-      ) : (
+      ) : error ? null : (
         <>
           <div className="grid grid-cols-2 gap-2">
             {cards.filter(c => c.show).map(c => {
