@@ -14,7 +14,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3.6.7';
 import {
   spNow, isSendDue, eveTargetDates, overdueWindow, addDaysYmd,
-  buildMorningMessage, buildEveMessage, type InstRow,
+  buildMorningMessage, buildEveMessage, buildHolidayEveMessage, type InstRow, type HolidayItem,
 } from './logic.ts';
 
 const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
@@ -81,13 +81,30 @@ async function loadRows(tenantId: string, start: string, end: string): Promise<I
   }));
 }
 
+/** Feriados sugeridos (não confirmados incluídos no status) das empresas do tenant nos próximos dias.
+ *  Usa a RPC da v57b com service_role; se a migration ainda não existe, devolve [] e o resto do push segue. */
+async function loadHolidayItems(tenantId: string): Promise<HolidayItem[]> {
+  const { data: companies, error } = await supabase.from('companies').select('id').eq('tenant_id', tenantId);
+  if (error || !companies?.length) return [];
+  const out: HolidayItem[] = [];
+  for (const c of companies) {
+    const { data, error: e } = await supabase.rpc('upcoming_company_holidays', { p_company_id: c.id, p_days: 5 });
+    if (e) { console.warn('[push-cobrador] feriados indisponíveis', e.message); return []; }
+    for (const it of (data?.items ?? [])) out.push(it);
+  }
+  // Feriado já confirmado em QUALQUER empresa do tenant não é oferecido de novo (evita aviso repetido).
+  const confirmed = new Set(out.filter((i) => i.status === 'confirmed').map((i) => String(i.date).slice(0, 10)));
+  return out.filter((i) => !confirmed.has(String(i.date).slice(0, 10)));
+}
+
 async function runCron() {
   const now = spNow();
   const { data: prefs } = await supabase.from('push_preferences')
     .select('profile_id, tenant_id, morning_time, eve_time, last_morning_sent_on, last_eve_sent_on')
     .eq('enabled', true);
-  const summary = { checked: prefs?.length ?? 0, morning: 0, eve: 0, skipped: 0 };
+  const summary = { checked: prefs?.length ?? 0, morning: 0, eve: 0, holiday: 0, skipped: 0 };
   const personaCache = new Map<string, string | null>();
+  const holidayCache = new Map<string, HolidayItem[]>();
 
   for (const p of prefs ?? []) {
     const hhmm = (t: string) => String(t).slice(0, 5);
@@ -114,6 +131,13 @@ async function runCron() {
       const msg = buildEveMessage({ adminName: prof.full_name, persona, todayYmd: now.ymd, weekday: now.weekday, rows });
       await supabase.from('push_preferences').update({ last_eve_sent_on: now.ymd }).eq('profile_id', p.profile_id);
       if (msg && await sendToProfile(p.profile_id, msg) > 0) summary.eve++;
+
+      // Véspera de feriado sugerido e ainda não confirmado: oferece pular as cobranças.
+      if (!holidayCache.has(p.tenant_id)) holidayCache.set(p.tenant_id, await loadHolidayItems(p.tenant_id));
+      const hmsg = buildHolidayEveMessage({
+        adminName: prof.full_name, persona, todayYmd: now.ymd, weekday: now.weekday, items: holidayCache.get(p.tenant_id)!,
+      });
+      if (hmsg && await sendToProfile(p.profile_id, hmsg) > 0) summary.holiday++;
     }
   }
   return summary;

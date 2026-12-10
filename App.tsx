@@ -618,9 +618,19 @@ const App: React.FC = () => {
   const pendingOpenRef = useRef<boolean>(
     typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('open') === 'cobrancas',
   );
+  // Push de véspera de feriado: abre Ajustes > Feriados (/?open=feriados).
+  const pendingHolidayRef = useRef<boolean>(
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('open') === 'feriados',
+  );
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;
     const onMsg = (e: MessageEvent) => {
+      if (e.data?.type === 'ef-open-collection' && /[?&]open=feriados/.test(String(e.data?.url || ''))) {
+        pendingHolidayRef.current = true;
+        setSettingsInitialSection('feriados');
+        setCurrentView((v) => (v === AppView.LOGIN ? v : AppView.SETTINGS));
+        return;
+      }
       if (e.data?.type === 'ef-open-collection') pendingOpenRef.current = true;
       if (e.data?.type === 'ef-open-collection') setCurrentView((v) => (v === AppView.LOGIN ? v : AppView.COLLECTION));
     };
@@ -636,6 +646,20 @@ const App: React.FC = () => {
       // "solta" o pedido quando a tela já ficou estável em Cobranças.
       const t = setTimeout(() => {
         pendingOpenRef.current = false;
+        window.history.replaceState({}, '', window.location.pathname);
+      }, 3000);
+      return () => clearTimeout(t);
+    }
+  }, [profile, currentView]);
+
+  useEffect(() => {
+    if (!pendingHolidayRef.current || profile?.role !== 'admin') return;
+    if (currentView === AppView.HOME) {
+      setSettingsInitialSection('feriados');
+      setCurrentView(AppView.SETTINGS);
+    } else if (currentView === AppView.SETTINGS) {
+      const t = setTimeout(() => {
+        pendingHolidayRef.current = false;
         window.history.replaceState({}, '', window.location.pathname);
       }, 3000);
       return () => clearTimeout(t);

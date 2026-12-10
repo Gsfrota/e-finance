@@ -6,6 +6,7 @@ import {
   Activity,
   Bell,
   Building2,
+  CalendarDays,
   CheckCircle2,
   Crown,
   CreditCard,
@@ -20,6 +21,7 @@ import {
 import SubscriptionTab from './SubscriptionTab';
 import { AppLockSettings } from './AppLock';
 import PushSettings from './PushSettings';
+import HolidaysSettings from './HolidaysSettings';
 
 interface AdminSettingsProps {
   tenant: Tenant;
@@ -36,7 +38,7 @@ interface AdminSettingsProps {
   onRefreshCompanies?: () => Promise<void> | void;
 }
 
-export type SettingsSection = 'empresas' | 'empresa' | 'responsavel' | 'assinatura' | 'seguranca' | 'avisos';
+export type SettingsSection = 'empresas' | 'empresa' | 'responsavel' | 'assinatura' | 'seguranca' | 'avisos' | 'feriados';
 
 const TIMEZONE_OPTIONS = [
   { value: 'America/Sao_Paulo', label: 'Brasília (GMT-3)' },
@@ -146,6 +148,7 @@ const AdminSettings: React.FC<AdminSettingsProps> = ({
       { id: 'assinatura', label: 'Assinatura', icon: <CreditCard size={16} /> },
       { id: 'seguranca', label: 'Segurança', icon: <ShieldCheck size={16} /> },
       { id: 'avisos', label: 'Avisos no celular', icon: <Bell size={16} /> },
+      { id: 'feriados', label: 'Feriados', icon: <CalendarDays size={16} /> },
     ];
     return showCompaniesSection
       ? [{ id: 'empresas' as const, label: 'Empresas', icon: <Building2 size={16} /> }, ...base]
@@ -644,6 +647,17 @@ const AdminSettings: React.FC<AdminSettingsProps> = ({
             <PushSettings />
           </div>
         </div>
+      )}
+
+      {activeSection === 'feriados' && (
+        companySelectionRequired ? (
+          <div className="rounded-[1.8rem] border border-[color:var(--border-subtle)] bg-[color:var(--bg-elevated)] px-6 py-8 text-center">
+            <p className="text-sm font-semibold text-[color:var(--text-primary)]">Selecione uma empresa específica</p>
+            <p className="mt-2 text-sm text-[color:var(--text-muted)]">Os feriados são de cada empresa. Escolha uma empresa no topo.</p>
+          </div>
+        ) : (
+          <HolidaysSettings company={activeCompany ?? editableCompany} onRefreshCompanies={onRefreshCompanies} />
+        )
       )}
 
       <div className="mt-10 border-t border-[color:var(--border-subtle)] pt-4 text-center">

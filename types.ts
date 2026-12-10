@@ -44,6 +44,8 @@ export interface Company {
   pix_city?: string | null;
   support_whatsapp?: string | null;
   timezone?: string | null;
+  city?: string | null;   // v57b: cidade (calendário municipal de feriados)
+  state?: string | null;  // v57b: UF
   is_primary?: boolean;
   created_at?: string;
   updated_at?: string;
@@ -129,6 +131,7 @@ export interface PaymentTransaction {
 }
 
 export interface Investment {
+  skip_holidays?: boolean | null; // v57b: null = padrão (não-bullet pula, bullet não)
   id: number;
   user_id: string;      
   payer_id?: string;    
