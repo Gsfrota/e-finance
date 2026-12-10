@@ -49,10 +49,10 @@ export function isoToBrazilYMD(iso: string): string {
  * Seguro para cruzar meia-noite e limites de mês/ano.
  */
 export function addDaysBR(baseYMD: string, days: number): string {
-  // Parsear como meia-noite local (sem shift UTC)
+  // Aritmética de calendário pura em UTC: independe do fuso do aparelho
+  // (antes usava meia-noite local e errava em aparelhos com fuso UTC/UTC-2).
   const [y, m, d] = baseYMD.split('-').map(Number);
-  const date = new Date(y, m - 1, d + days);
-  return toBrazilYMD(date);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
 
 /**
