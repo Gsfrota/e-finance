@@ -45,7 +45,7 @@ export const CashDayView: React.FC<Props> = ({ tenantId }) => {
         const { startISO, endISO } = dayWindowUTC(day);
         // Pagina de 1000 em 1000: o servidor corta respostas grandes (max-rows) sem avisar.
         const PAGE = 1000;
-        const txs: CashTxRow[] = [];
+        const txs: CashTxRow[] = []; const seenIds = new Set<string>();
         for (let from = 0; ; from += PAGE) {
           let q = supabase.from('payment_transactions')
             .select('id,investment_id,installment_id,transaction_type,amount,payment_method,receipt_id,created_at')
@@ -57,7 +57,10 @@ export const CashDayView: React.FC<Props> = ({ tenantId }) => {
           if (tenantId) q = q.eq('tenant_id', tenantId);
           const { data, error: e1 } = await q;
           if (e1) throw e1;
-          txs.push(...((data || []) as CashTxRow[]));
+          for (const row of (data || []) as CashTxRow[]) {
+            // dedup por id: uma baixa inserida entre páginas desloca o offset e repetiria a linha da fronteira
+            if (!seenIds.has(row.id)) { seenIds.add(row.id); txs.push(row); }
+          }
           if (!data || data.length < PAGE) break;
         }
 
