@@ -12,6 +12,8 @@ import { calculateFinancials, formatCurrency, buildFreelancerDates } from '../ut
 import { getBrazilToday } from '../services/dateUtils';
 import { HelpLink } from './help/HelpCenter';
 import { countDueUpTo, describeRecurrence, weekdayOfYMD } from '../utils/legacyDueDates';
+import SkipHolidaysCheckbox from './SkipHolidaysCheckbox';
+import { effectiveSkipHolidays, saveSkipHolidays } from '../utils/holidays';
 
 interface LegacyContractPageProps {
   onBack: () => void;
@@ -70,6 +72,8 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
   const [frequency, setFrequency] = useState<'monthly' | 'weekly' | 'daily' | 'freelancer'>('monthly');
   const [skipSaturday, setSkipSaturday] = useState(false);
   const [skipSunday, setSkipSunday] = useState(false);
+  // v57b: "Pular feriado" (null = padrão: marcado, menos no bullet)
+  const [skipHolidaysOverride, setSkipHolidaysOverride] = useState<boolean | null>(null);
   const [freelancerDates, setFreelancerDates] = useState<string[]>([]);
   const [freelancerInterval, setFreelancerInterval] = useState(7);
 
@@ -234,7 +238,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
     const derivedWeekday = frequency === 'weekly' ? weekdayOfYMD(legacyFirstDueDate) : null;
 
     try {
-      const { error } = await supabase.rpc('create_legacy_investment', {
+      const { data: newInvestmentId, error } = await supabase.rpc('create_legacy_investment', {
         p_tenant_id:          currentTenant.id,
         p_user_id:            investorId,
         p_payer_id:           debtorId,
@@ -259,6 +263,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
         p_bullet_principal_mode: null,
       });
       if (error) throw error;
+      await saveSkipHolidays(supabase, newInvestmentId, effectiveSkipHolidays(skipHolidaysOverride, isBullet));
       setDone(true);
     } catch (err: any) {
       setCreateError(parseSupabaseError(err));
@@ -781,6 +786,11 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
             </label>
           </div>
         )}
+
+        <SkipHolidaysCheckbox
+          checked={effectiveSkipHolidays(skipHolidaysOverride, isBullet)}
+          onChange={setSkipHolidaysOverride}
+        />
 
         {/* Freelancer: datas customizadas */}
         {frequency === 'freelancer' && legacyFirstDueDate && (

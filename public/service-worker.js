@@ -45,7 +45,7 @@ self.addEventListener('notificationclick', (event) => {
     const open = wins.find((w) => new URL(w.url).origin === self.location.origin);
     if (open) {
       await open.focus();
-      open.postMessage({ type: 'ef-open-collection' });
+      open.postMessage({ type: 'ef-open-collection', url });
       return;
     }
     await self.clients.openWindow(url);

@@ -18,6 +18,23 @@ export interface WhatsNewRelease {
 /** Mais nova primeiro. Ao publicar novidades, adicione uma release NO TOPO. */
 export const CHANGELOG: WhatsNewRelease[] = [
   {
+    id: '2026-12-10',
+    date: '10/12/2026',
+    title: 'Feriados',
+    items: [
+      {
+        title: 'Feriados da sua cidade',
+        description: 'Em Ajustes → Feriados você vê os próximos feriados e confirma os dias em que não vai cobrar. As parcelas passam para o próximo dia, sem falta. Na véspera, eu te lembro.',
+        icon: 'sparkles',
+      },
+      {
+        title: 'Opção "Pular feriado" no contrato',
+        description: 'Ao criar um contrato, escolha se ele pula feriados, junto com sábado e domingo.',
+        icon: 'shield',
+      },
+    ],
+  },
+  {
     id: '2026-12-09b',
     date: '09/12/2026',
     title: 'Avisos no celular',

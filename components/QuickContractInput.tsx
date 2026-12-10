@@ -16,6 +16,8 @@ interface ParsedContract {
   calculation_mode: string;
 }
 import { Profile, Tenant } from '../types';
+import SkipHolidaysCheckbox from './SkipHolidaysCheckbox';
+import { effectiveSkipHolidays, saveSkipHolidays } from '../utils/holidays';
 
 interface QuickContractInputProps {
   isOpen: boolean;
@@ -87,6 +89,8 @@ const QuickContractInput: React.FC<QuickContractInputProps> = ({
 
   // Legacy contract state
   const [isLegacy, setIsLegacy] = useState(false);
+  // v57b: "Pular feriado" (null = padrão; este modal nunca cria bullet, então o padrão é marcado)
+  const [skipHolidaysOverride, setSkipHolidaysOverride] = useState<boolean | null>(null);
   const [legacyFirstDueDate, setLegacyFirstDueDate] = useState('');
   const [legacyPaidCount, setLegacyPaidCount] = useState(0);
   const [legacyCode, setLegacyCode] = useState('');
@@ -222,6 +226,8 @@ const QuickContractInput: React.FC<QuickContractInputProps> = ({
       }));
     }
       if (error) throw error;
+      await saveSkipHolidays(supabase, investmentId, effectiveSkipHolidays(skipHolidaysOverride, false));
+      setSkipHolidaysOverride(null);
       setStep('done');
     } catch (err: any) {
       setCreateError(parseSupabaseError(err));
@@ -570,6 +576,11 @@ const QuickContractInput: React.FC<QuickContractInputProps> = ({
                   </div>
                 )}
               </div>
+
+              <SkipHolidaysCheckbox
+                checked={effectiveSkipHolidays(skipHolidaysOverride, false)}
+                onChange={setSkipHolidaysOverride}
+              />
 
               {createError && (
                 <div className="flex items-start gap-2 p-3 bg-red-900/20 border border-red-900/30 rounded-xl text-xs text-[color:var(--accent-danger)]">

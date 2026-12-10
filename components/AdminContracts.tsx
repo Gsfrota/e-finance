@@ -7,6 +7,8 @@ import { Investment, Tenant, Profile, AppView } from '../types';
 import { useCompanyContext } from '../services/companyScope';
 import { getBrazilToday, addDaysBR, toBrazilYMD } from '../services/dateUtils';
 import QuickContractInput from './QuickContractInput';
+import SkipHolidaysCheckbox from './SkipHolidaysCheckbox';
+import { effectiveSkipHolidays, saveSkipHolidays } from '../utils/holidays';
 import ContractDetail from './ContractDetail';
 import {
     Search, PlusCircle, CheckCircle2, X, RefreshCw,
@@ -248,6 +250,8 @@ const AdminContracts: React.FC<AdminContractsProps> = ({
     onInitialContractOpened?.();
   }, [initialContractId, onInitialContractOpened]);
   const [renewalSource, setRenewalSource] = useState<Investment | null>(null);
+  // v57b: escolha explícita de "Pular feriado" (null = nunca mexeu, vale o padrão do tipo de contrato)
+  const [skipHolidaysOverride, setSkipHolidaysOverride] = useState<boolean | null>(null);
   // Guarda o id já pré-preenchido: `profiles` é array novo a cada fetchData(), e sem isso
   // um refetch (troca de empresa) com o wizard aberto reescreveria o que o admin digitou.
   const prefilledRenewalIdRef = useRef<number | null>(null);
@@ -687,6 +691,13 @@ const AdminContracts: React.FC<AdminContractsProps> = ({
           });
 
           if (rpcError) throw rpcError;
+
+          // v57b: grava "Pular feriado" (best-effort: se falhar, o contrato fica com o padrão).
+          await saveSkipHolidays(
+            supabase, rpcData,
+            effectiveSkipHolidays(skipHolidaysOverride, formData.calculation_mode === 'interest_only'),
+          );
+          setSkipHolidaysOverride(null);
 
           if (currentTenant && currentUserId) {
             logEvent({
@@ -1421,6 +1432,11 @@ const AdminContracts: React.FC<AdminContractsProps> = ({
                             </button>
                         </div>
                     )}
+
+                    <SkipHolidaysCheckbox
+                        checked={effectiveSkipHolidays(skipHolidaysOverride, formData.calculation_mode === 'interest_only')}
+                        onChange={setSkipHolidaysOverride}
+                    />
 
                     {formData.frequency === 'daily' && (
                         <div className="animate-fade-in">

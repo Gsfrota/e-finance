@@ -140,3 +140,41 @@ export function buildEveMessage(opts: {
     url: '/?open=cobrancas',
   };
 }
+
+/** Item de upcoming_company_holidays (v57b) que o push usa. */
+export interface HolidayItem { date: string; name: string; kind: string; status: string }
+
+const WEEKDAY_PT = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+const ddmm = (ymd: string) => ymd.slice(8, 10) + '/' + ymd.slice(5, 7);
+const weekdayOfYmd = (ymd: string) => new Date(ymd + 'T12:00:00Z').getUTCDay();
+
+/**
+ * Véspera de feriado: só feriados SUGERIDOS e NÃO confirmados, nos mesmos dias-alvo da
+ * véspera (amanhã; na sexta, sáb/dom/seg). Pontos facultativos (Carnaval, Corpus Christi)
+ * ficam só na lista do app — não geram push. Retorna null quando não há nada.
+ */
+export function buildHolidayEveMessage(opts: {
+  adminName?: string | null; persona?: string | null; todayYmd: string; weekday: number; items: HolidayItem[];
+}): PushMessage | null {
+  const alvo = eveTargetDates(opts.todayYmd, opts.weekday);
+  const seen = new Set<string>();
+  const pend = opts.items
+    .filter((h) => h.status === 'suggested' && h.kind === 'holiday' && alvo.includes(String(h.date).slice(0, 10)))
+    .map((h) => ({ date: String(h.date).slice(0, 10), name: h.name }))
+    .filter((h) => (seen.has(h.date + h.name) ? false : (seen.add(h.date + h.name), true)))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  if (pend.length === 0) return null;
+  const tomorrow = addDaysYmd(opts.todayYmd, 1);
+  const quando = (d: string) => (d === tomorrow ? 'Amanhã' : `${WEEKDAY_PT[weekdayOfYmd(d)]} (${ddmm(d)})`);
+  const persona = opts.persona || 'Assistente';
+  const nome = firstName(opts.adminName);
+  const body = pend.length === 1
+    ? `${quando(pend[0].date)} é feriado (${pend[0].name}). Quer pular as cobranças? Toque para confirmar`
+    : `Feriados chegando: ${pend.map((h) => `${h.name} (${ddmm(h.date)})`).join(', ')}. Quer pular as cobranças? Toque para confirmar`;
+  return {
+    title: `${persona} · Feriado, ${nome}`,
+    body,
+    tag: 'cobrador-feriado',
+    url: '/?open=feriados',
+  };
+}
