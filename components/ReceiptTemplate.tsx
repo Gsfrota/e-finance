@@ -13,6 +13,8 @@ interface ReceiptTemplateProps {
   paymentParts?: Array<{ method: string; amount: number }>;
   /** Baixa dividida: total recebido nesta baixa (a soma das partes). */
   receivedAmount?: number;
+  /** Baixa dividida: amount_paid da parcela ANTES desta baixa. */
+  paidBeforeAmount?: number;
   companyName?: string;
   onClose?: () => void;
 }
@@ -24,6 +26,7 @@ const ReceiptTemplate: React.FC<ReceiptTemplateProps> = ({
   paymentMethod = 'PIX',
   paymentParts,
   receivedAmount,
+  paidBeforeAmount,
   companyName,
   onClose,
 }) => {
@@ -36,8 +39,8 @@ const ReceiptTemplate: React.FC<ReceiptTemplateProps> = ({
   // Baixa dividida: o total precisa fechar com as partes (Dinheiro + PIX = recebido nesta baixa)
   const totalPaid = receivedAmount ?? Number(installment.amount_paid);
   const isSplit = !!paymentParts && paymentParts.length > 1;
-  // Baixa dividida parcial: amount_paid é o acumulado da parcela; o que veio antes = acumulado - recebido agora
-  const paidBefore = isSplit && receivedAmount !== undefined ? Math.max(0, Number(installment.amount_paid) - receivedAmount) : 0;
+  // Baixa dividida: o pago antes vem capturado antes da baixa (não dá para derivar de amount_paid quando há excedente)
+  const paidBefore = isSplit ? Math.max(0, paidBeforeAmount ?? 0) : 0;
   const installmentAmount = Number(installment.amount_total);
   const hasPenalties = Number(installment.fine_amount) > 0 || Number(installment.interest_delay_amount) > 0;
 

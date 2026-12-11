@@ -8,7 +8,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   allocateWaterfall, buildSplitLedgerRows, makeLedgerRow, splitLabel, summarizeSplitReceipt, surplusCashLines,
-  toCents, validateSplit,
+  toCents, fromCents, validateSplit,
   type LedgerRowSpec, type PaymentPart,
 } from '@/services/paymentSplit';
 import { aggregateCashDay, type CashTxRow } from '@/services/cashDay';
@@ -431,5 +431,15 @@ describe('buildSplitLedgerRows — rateio de juros/extras nunca negativo', () =>
       const E = rnd(a + b - I);
       check(a, b, I, E);
     }
+  });
+});
+
+// Valor com mais de 2 casas: arredondar uma vez na entrada (RPC, ledger e rateio usam o mesmo valor)
+describe("arredondamento unico a centavos", () => {
+  it("33,335 vira 33,34 e e idempotente", () => {
+    const v = fromCents(toCents(33.335));
+    expect(v).toBe(33.34);
+    expect(fromCents(toCents(v))).toBe(v);
+    expect(fromCents(toCents(100.1))).toBe(100.1);
   });
 });

@@ -34,7 +34,7 @@ import { getSupabase, parseSupabaseError, logError } from '../services/supabase'
 import { computeMetrics } from '../hooks/useContractDetail';
 import { logPaymentTransaction, logPaymentTransactions, calcBreakdown } from '../services/paymentAudit';
 import {
-  buildSplitLedgerRows, allocateWaterfall, makeLedgerRow, orderParts, splitLabel, toCents, validateSplit,
+  buildSplitLedgerRows, allocateWaterfall, makeLedgerRow, orderParts, splitLabel, toCents, fromCents, validateSplit,
   type LedgerRowSpec, type PaymentPart,
 } from '../services/paymentSplit';
 import { logEventFromSession } from '../services/eventLog';
@@ -566,7 +566,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
   const [splitEnabled, setSplitEnabled] = useState(false);
   const [splitMethod2, setSplitMethod2] = useState('PIX');
   const [splitAmount1, setSplitAmount1] = useState('');
-  const [splitReceipt, setSplitReceipt] = useState<{ label: string; received: number; parts: Array<{ method: string; amount: number }> } | null>(null);
+  const [splitReceipt, setSplitReceipt] = useState<{ label: string; received: number; paidBefore: number; parts: Array<{ method: string; amount: number }> } | null>(null);
   const [ledgerWarning, setLedgerWarning] = useState<string | null>(null);
 
   // Pay step 2 state
@@ -605,7 +605,9 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
   const [removeDeferral, setRemoveDeferral]         = useState(false);
 
   // Derived pay values
-  const amountVal             = parseFloat(amount) || 0;
+  // Dividir pagamento: arredonda UMA vez a centavos (o mesmo valor vai às RPCs, ao ledger e ao rateio). Sem dividir, valor inalterado.
+  const parseAmount           = (raw: string) => { const n = parseFloat(raw); return splitEnabled && Number.isFinite(n) ? fromCents(toCents(n)) : n; };
+  const amountVal             = parseAmount(amount) || 0;
   const remainder             = action.type === 'pay' ? Math.max(0, outstanding - amountVal) : 0;
   const surplus               = action.type === 'pay' ? Math.max(0, amountVal - outstanding) : 0;
   const isPartialPay          = amountVal > 0 && remainder > 0.01;
@@ -654,6 +656,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
     setSplitReceipt({
       label: sp.label,
       received,
+      paidBefore: Number(installment.amount_paid) || 0, // capturado antes da mutação local da baixa
       parts: orderParts(sp.parts.map(p => ({ method: p.method, amount: p.cents / 100 }))),
     });
 
@@ -838,7 +841,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
 
   const handlePayStep1 = async (e: React.FormEvent) => {
     e.preventDefault();
-    const val = parseFloat(amount);
+    const val = parseAmount(amount);
     if (isNaN(val) || val <= 0) { setError('O valor deve ser maior que zero.'); return; }
     setError(null);
     if (splitEnabled) {
@@ -899,6 +902,10 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
           .single();
         calcMode = invData?.calculation_mode ?? undefined;
       }
+    }
+    if (splitEnabled && !calcMode) {
+      setError('Não consegui confirmar o tipo do contrato; tente de novo ou registre sem dividir.');
+      return;
     }
     if (calcMode === 'interest_only') {
       if (splitEnabled) { setError('Dividir pagamento ainda não está disponível para contratos bullet.'); return; }
@@ -1284,7 +1291,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
 
   const handleMissedStep = async (e: React.FormEvent) => {
     e.preventDefault();
-    const val = parseFloat(amount);
+    const val = parseAmount(amount);
     setError(null);
     if (isNaN(val) || val <= 0) { setError('O valor deve ser maior que zero.'); return; }
     if (hasExcedente) { await loadContext(); setPayStep('surplus'); }
@@ -1294,7 +1301,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
 
   const handlePayStep2 = async (e: React.FormEvent) => {
     e.preventDefault();
-    const val = parseFloat(amount);
+    const val = parseAmount(amount);
     const rate = useInterest ? parseFloat(interestPercent) || 0 : 0;
     await submitPayment(val, deferAction, rate);
   };
@@ -1701,7 +1708,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
         <div className="flex-1 overflow-y-auto" style={{ background: "#0a0a0f" }}>
           <ReceiptTemplate installment={installment} tenant={tenant} companyName={activeCompany?.name}
             paymentMethod={splitReceipt ? splitReceipt.label : paymentMethod}
-            paymentParts={splitReceipt?.parts} receivedAmount={splitReceipt?.received}
+            paymentParts={splitReceipt?.parts} receivedAmount={splitReceipt?.received} paidBeforeAmount={splitReceipt?.paidBefore}
             payerName={payerName || (installment as any).investment?.payer?.full_name} onClose={onBack} />
         </div>
       </div>
