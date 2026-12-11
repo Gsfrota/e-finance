@@ -195,11 +195,19 @@ export function buildSplitLedgerRows(input: SplitLedgerInput): SplitLedgerResult
   const cumShare = (target: number, cum: number) =>
     payment.cents > 0 ? Math.round((target * cum) / payment.cents) : 0;
   let cum = 0;
-  for (const line of payLines) {
+  let remI = Math.max(0, Math.min(targetI, payment.cents));
+  let remE = Math.max(0, Math.min(targetE, payment.cents - remI));
+  payLines.forEach((line, idx) => {
     const before = cum;
     cum += line.cents;
-    const i = cumShare(targetI, cum) - cumShare(targetI, before);
-    const e = cumShare(targetE, cum) - cumShare(targetE, before);
+    const isLast = idx === payLines.length - 1;
+    // Parte proporcional (cumulativa), limitada ao que resta e ao que cabe na linha: nunca negativa;
+    // o que não coube é carregado para a próxima linha (a última recebe todo o resto).
+    let i = isLast ? remI : Math.max(0, Math.min(remI, cumShare(targetI, cum) - cumShare(targetI, before), line.cents));
+    let e = isLast ? remE : Math.max(0, Math.min(remE, cumShare(targetE, cum) - cumShare(targetE, before), line.cents - i));
+    if (isLast && i + e > line.cents) { e = Math.max(0, line.cents - i); i = Math.min(i, line.cents); }
+    remI -= i;
+    remE -= e;
     rows.push(makeLedgerRow(base, newId(), {
       transaction_type: 'payment',
       amount: fromCents(line.cents),
@@ -209,7 +217,7 @@ export function buildSplitLedgerRows(input: SplitLedgerInput): SplitLedgerResult
       payment_method: line.method,
       notes: payLines.length > 1 ? payment.notes + ' · parte ' + line.method : payment.notes,
     }));
-  }
+  });
 
   let surplusLabel: string | null = null;
   if (surplus && allocation.surplus) {

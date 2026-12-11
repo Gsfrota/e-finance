@@ -35,6 +35,9 @@ const ReceiptTemplate: React.FC<ReceiptTemplateProps> = ({
   const clientName = payerName || 'Cliente';
   // Baixa dividida: o total precisa fechar com as partes (Dinheiro + PIX = recebido nesta baixa)
   const totalPaid = receivedAmount ?? Number(installment.amount_paid);
+  const isSplit = !!paymentParts && paymentParts.length > 1;
+  // Baixa dividida parcial: amount_paid é o acumulado da parcela; o que veio antes = acumulado - recebido agora
+  const paidBefore = isSplit && receivedAmount !== undefined ? Math.max(0, Number(installment.amount_paid) - receivedAmount) : 0;
   const installmentAmount = Number(installment.amount_total);
   const hasPenalties = Number(installment.fine_amount) > 0 || Number(installment.interest_delay_amount) > 0;
 
@@ -99,7 +102,15 @@ const ReceiptTemplate: React.FC<ReceiptTemplateProps> = ({
   const rows = [
     { label: 'Parcela Vencimento', value: fmtDate(installment.due_date) },
     { label: 'Valor da parcela',   value: fmtCurrency(installmentAmount) },
-    { label: 'Pagamentos realizados', value: fmtCurrency(totalPaid) },
+    ...(isSplit
+      ? [
+          { label: 'Recebido nesta baixa', value: fmtCurrency(totalPaid) },
+          ...(paidBefore > 0.005 ? [
+            { label: 'Pago anteriormente', value: fmtCurrency(paidBefore) },
+            { label: 'Total pago na parcela', value: fmtCurrency(Number(installment.amount_paid)) },
+          ] : []),
+        ]
+      : [{ label: 'Pagamentos realizados', value: fmtCurrency(totalPaid) }]),
     ...(hasPenalties ? [{
       label: 'Encargos (multa/juros)',
       value: fmtCurrency(Number(installment.fine_amount) + Number(installment.interest_delay_amount)),

@@ -389,3 +389,47 @@ describe('surplusCashLines (histórico expandido)', () => {
     expect(summarizeSplitReceipt(txs)!.totalCents).toBe(7500 + 2500 + lines[0].cents);
   });
 });
+
+describe('buildSplitLedgerRows — rateio de juros/extras nunca negativo', () => {
+  const run = (a: number, b: number, I: number, E: number) => {
+    const total = a + b;
+    let n = 0;
+    return buildSplitLedgerRows({
+      base, parts: [D(a / 100), P(b / 100)], newId: () => 'x' + n++,
+      payment: { cents: total, breakdown: { principal_portion: (total - I - E) / 100, interest_portion: I / 100, extras_portion: E / 100 }, notes: 'n' },
+    });
+  };
+  const check = (a: number, b: number, I: number, E: number) => {
+    const r = run(a, b, I, E);
+    let sp = 0, si = 0, se = 0;
+    for (const x of r.rows) {
+      const p = toCents(x.principal_portion), i = toCents(x.interest_portion), e = toCents(x.extras_portion);
+      expect(p).toBeGreaterThanOrEqual(0);
+      expect(i).toBeGreaterThanOrEqual(0);
+      expect(e).toBeGreaterThanOrEqual(0);
+      expect(p + i + e).toBe(toCents(x.amount));
+      sp += p; si += i; se += e;
+    }
+    expect([sp, si, se]).toEqual([a + b - I - E, I, E]);
+  };
+
+  it('caso degenerado 0,01 + 0,01 com juros 0,01 e extras 0,01', () => {
+    const r = run(1, 1, 1, 1);
+    expect(r.rows.map(x => [x.payment_method, x.principal_portion, x.interest_portion, x.extras_portion])).toEqual([
+      ['Dinheiro', 0, 0.01, 0], ['PIX', 0, 0, 0.01],
+    ]);
+    check(1, 1, 1, 1);
+  });
+
+  it('property: valores aleatórios em centavos (semente fixa)', () => {
+    let s = 123456789;
+    const rnd = (n: number) => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s % (n + 1); };
+    for (let k = 0; k < 3000; k++) {
+      const a = 1 + rnd(k % 3 === 0 ? 5 : 20000);
+      const b = 1 + rnd(k % 3 === 0 ? 5 : 20000);
+      const I = rnd(a + b);
+      const E = rnd(a + b - I);
+      check(a, b, I, E);
+    }
+  });
+});
