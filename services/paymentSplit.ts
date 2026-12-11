@@ -252,6 +252,16 @@ export interface SplitReceiptTx {
  * o total recebido e o valor por forma, pela mesma regra do Caixa do dia (isCashIn).
  * Grupos de uma forma só (baixas antigas) devolvem null e seguem como antes.
  */
+/**
+ * Linhas de sobra que contam como dinheiro recebido (mesma regra do Caixa do dia, isSurplusCash),
+ * para o histórico expandido fechar com o total do card numa baixa dividida.
+ */
+export function surplusCashLines<T extends SplitReceiptTx>(txs: T[]): { tx: T; cents: number; method: string }[] {
+  return txs
+    .filter(t => !t.receipt_id && t.transaction_type === 'surplus_applied' && isCashIn(t) && toCents(Number(t.amount ?? 0)) > 0)
+    .map(t => ({ tx: t, cents: toCents(Number(t.amount ?? 0)), method: t.payment_method?.trim() || 'Não informado' }));
+}
+
 export function summarizeSplitReceipt(txs: SplitReceiptTx[]): { totalCents: number; parts: PaymentPart[] } | null {
   const counted = txs.filter(t => !t.receipt_id && isCashIn(t) && toCents(Number(t.amount ?? 0)) > 0);
   const byInst = new Map<string, Set<string>>();

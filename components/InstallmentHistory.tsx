@@ -3,7 +3,7 @@ import { AlertTriangle, ArrowLeft, CheckCircle, ChevronDown, ChevronRight, Clock
 import { Investment, LoanInstallment, PaymentTransaction } from '../types';
 import { fmtMoney, fmtDate, fmtDatetime, calcOutstanding, normalizeNum, getInstallmentModInfo } from './InstallmentDetailFlow';
 import { getSupabase } from '../services/supabase';
-import { summarizeSplitReceipt, orderParts } from '../services/paymentSplit';
+import { summarizeSplitReceipt, orderParts, surplusCashLines } from '../services/paymentSplit';
 
 interface InstallmentHistoryProps {
   investment: Investment;
@@ -21,6 +21,8 @@ interface PaymentReceipt {
   payment_method?: string;
   transactions: PaymentTransaction[];
   is_legacy: boolean;
+  /** baixa dividida: o expandido mostra a sobra recebida como linha e oculta o espelho surplus_received */
+  is_split: boolean;
 }
 
 // ── Mapeamento de tipos de transação → exibição PT-BR ────────────────────────
@@ -111,6 +113,7 @@ const InstallmentHistory: React.FC<InstallmentHistoryProps> = ({
           : paymentTx?.payment_method,
         transactions: txs,
         is_legacy: isLegacy,
+        is_split: !!split,
       };
     })
     .sort((a, b) => new Date(a.received_at).getTime() - new Date(b.received_at).getTime());
@@ -376,14 +379,15 @@ const InstallmentHistory: React.FC<InstallmentHistoryProps> = ({
                       <div className="px-4 pb-3 space-y-2" style={{ background: 'var(--bg-soft)' }}>
                         {(() => {
                           const byInst = receipt.transactions
-                            .filter(t => t.transaction_type !== 'surplus_applied')
+                            .filter(t => t.transaction_type !== 'surplus_applied' && !(receipt.is_split && t.transaction_type === 'surplus_received'))
                             .reduce<Record<string, PaymentTransaction[]>>((acc, tx) => {
                               const key = tx.transaction_type === 'avulso' ? 'avulso' : (tx.installment_id ?? 'null');
                               (acc[key] ??= []).push(tx);
                               return acc;
                             }, {});
 
-                          return Object.entries(byInst).map(([instId, txs]) => {
+                          const surplusRows = receipt.is_split ? surplusCashLines(receipt.transactions) : [];
+                          const rows = Object.entries(byInst).map(([instId, txs]) => {
                             const isContractLevel = instId === 'null' || instId === 'undefined' || instId === 'avulso';
                             const inst = isContractLevel ? undefined : allInstallments.find(i => i.id === instId);
                             const applied = txs.reduce((s, t) => s + normalizeNum(t.amount), 0);
@@ -417,6 +421,22 @@ const InstallmentHistory: React.FC<InstallmentHistoryProps> = ({
                               </div>
                             );
                           });
+                          return (
+                            <>
+                              {rows}
+                              {surplusRows.map(({ tx, cents, method }) => (
+                                <div key={tx.id} className="flex items-center gap-3 rounded-lg px-3 py-2"
+                                  style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }}>
+                                  <span className="flex-1 min-w-0 text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                                    Sobra recebida · {method}
+                                  </span>
+                                  <span className="text-xs font-bold tabular-nums shrink-0" style={{ color: 'var(--text-primary)' }}>
+                                    {fmtMoney(cents / 100)}
+                                  </span>
+                                </div>
+                              ))}
+                            </>
+                          );
                         })()}
                       </div>
                     )}

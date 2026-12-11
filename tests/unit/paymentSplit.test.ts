@@ -7,7 +7,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import {
-  allocateWaterfall, buildSplitLedgerRows, makeLedgerRow, splitLabel, summarizeSplitReceipt,
+  allocateWaterfall, buildSplitLedgerRows, makeLedgerRow, splitLabel, summarizeSplitReceipt, surplusCashLines,
   toCents, validateSplit,
   type LedgerRowSpec, type PaymentPart,
 } from '@/services/paymentSplit';
@@ -371,5 +371,21 @@ describe('logPaymentTransactions (lote idempotente)', () => {
     const insert = vi.fn().mockRejectedValue(new Error('Failed to fetch'));
     const log = await load(insert);
     expect((await log(rows)).error).toBe('Failed to fetch');
+  });
+});
+
+describe('surplusCashLines (histórico expandido)', () => {
+  const base = { investment_id: 1, installment_id: 'i1', created_at: '2026-01-01T12:00:00Z' };
+  const txs = [
+    { ...base, id: 'a', transaction_type: 'payment', amount: 75, payment_method: 'Dinheiro', receipt_id: null, notes: null },
+    { ...base, id: 'b', transaction_type: 'payment', amount: 25, payment_method: 'PIX', receipt_id: null, notes: null },
+    { ...base, id: 'c', transaction_type: 'surplus_applied', amount: 50, payment_method: 'PIX', receipt_id: null, notes: 'Pago com excedente da parcela 1' },
+    { ...base, id: 'd', transaction_type: 'surplus_applied', amount: 10, payment_method: 'PIX', receipt_id: null, notes: 'Sobra de 10' },
+    { ...base, id: 'e', transaction_type: 'surplus_applied', amount: 20, payment_method: 'PIX', receipt_id: 'r1', notes: 'Pago com excedente x' },
+  ] as any[];
+  it('só devolve a sobra que conta como caixa; linhas + sobra fecham com o total do card', () => {
+    const lines = surplusCashLines(txs);
+    expect(lines.map(l => [l.tx.id, l.cents, l.method])).toEqual([['c', 5000, 'PIX']]);
+    expect(summarizeSplitReceipt(txs)!.totalCents).toBe(7500 + 2500 + lines[0].cents);
   });
 });
