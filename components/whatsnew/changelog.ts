@@ -18,6 +18,18 @@ export interface WhatsNewRelease {
 /** Mais nova primeiro. Ao publicar novidades, adicione uma release NO TOPO. */
 export const CHANGELOG: WhatsNewRelease[] = [
   {
+    id: '2026-12-10c',
+    date: '10/12/2026',
+    title: 'Dividir pagamento',
+    items: [
+      {
+        title: 'Dividir pagamento (dinheiro + PIX)',
+        description: 'Recebeu parte em dinheiro e parte em PIX? Na baixa, toque em "Dividir pagamento" e informe o valor de cada forma. O Caixa do dia mostra cada parte no lugar certo.',
+        icon: 'sparkles',
+      },
+    ],
+  },
+  {
     id: '2026-12-10b',
     date: '10/12/2026',
     title: 'Caixa do dia',

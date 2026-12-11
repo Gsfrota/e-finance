@@ -3,12 +3,24 @@ import React, { useEffect, useRef, useState } from 'react';
 import { toPng } from 'html-to-image';
 import { LoanInstallment, Tenant } from '../types';
 import { Share2, X, Loader2 } from 'lucide-react';
+import { buildReceiptAmountRows } from '../services/paymentSplit';
 
 interface ReceiptTemplateProps {
   installment: LoanInstallment;
   tenant: Tenant;
   payerName?: string;
   paymentMethod?: string;
+  /** Baixa dividida: valor por forma (substitui o texto da forma única). */
+  paymentParts?: Array<{ method: string; amount: number }>;
+  /** Baixa dividida: total recebido nesta baixa (a soma das partes). */
+  receivedAmount?: number;
+  /** Baixa dividida: amount_paid da parcela ANTES desta baixa. */
+  paidBeforeAmount?: number;
+  /** Baixa com sobra: parte aplicada nesta parcela. */
+  appliedAmount?: number;
+  /** Baixa com sobra: valor que foi para outra(s) parcela(s) e o destino em texto. */
+  surplusAmount?: number;
+  surplusDest?: string;
   companyName?: string;
   onClose?: () => void;
 }
@@ -18,6 +30,12 @@ const ReceiptTemplate: React.FC<ReceiptTemplateProps> = ({
   tenant,
   payerName,
   paymentMethod = 'PIX',
+  paymentParts,
+  receivedAmount,
+  paidBeforeAmount,
+  appliedAmount,
+  surplusAmount,
+  surplusDest,
   companyName,
   onClose,
 }) => {
@@ -27,7 +45,13 @@ const ReceiptTemplate: React.FC<ReceiptTemplateProps> = ({
 
   const paidDate = installment.paid_at ? new Date(installment.paid_at) : new Date();
   const clientName = payerName || 'Cliente';
-  const totalPaid = Number(installment.amount_paid);
+  // Baixa dividida: o total precisa fechar com as partes (Dinheiro + PIX = recebido nesta baixa)
+  const totalPaid = receivedAmount ?? Number(installment.amount_paid);
+  const isSplit = !!paymentParts && paymentParts.length > 1;
+  // Baixa dividida: o pago antes vem capturado antes da baixa (não dá para derivar de amount_paid quando há excedente)
+  const hasSurplus = (surplusAmount ?? 0) > 0.005;
+  const detailed = isSplit || hasSurplus;
+  const paidBefore = detailed ? Math.max(0, paidBeforeAmount ?? 0) : 0;
   const installmentAmount = Number(installment.amount_total);
   const hasPenalties = Number(installment.fine_amount) > 0 || Number(installment.interest_delay_amount) > 0;
 
@@ -92,12 +116,17 @@ const ReceiptTemplate: React.FC<ReceiptTemplateProps> = ({
   const rows = [
     { label: 'Parcela Vencimento', value: fmtDate(installment.due_date) },
     { label: 'Valor da parcela',   value: fmtCurrency(installmentAmount) },
-    { label: 'Pagamentos realizados', value: fmtCurrency(totalPaid) },
+    ...(detailed
+      ? buildReceiptAmountRows({
+          received: totalPaid, applied: appliedAmount, surplus: surplusAmount, surplusDest,
+          paidBefore, parts: paymentParts, fmt: fmtCurrency,
+        })
+      : [{ label: 'Pagamentos realizados', value: fmtCurrency(totalPaid) }]),
     ...(hasPenalties ? [{
       label: 'Encargos (multa/juros)',
       value: fmtCurrency(Number(installment.fine_amount) + Number(installment.interest_delay_amount)),
     }] : []),
-    { label: 'Forma de pagamento', value: paymentMethod },
+    { label: 'Forma de pagamento', value: paymentParts && paymentParts.length > 1 ? paymentParts.map(p => `${p.method} ${fmtCurrency(p.amount)}`).join(' + ') : paymentMethod },
     { label: 'Data do pagamento',  value: fmtPaidDate },
     { label: 'Horario do pagamento', value: fmtPaidTime },
   ];
