@@ -21,7 +21,7 @@ const chunk = <T,>(arr: T[], n: number) => {
   return out;
 };
 
-const TYPES = ['payment', 'avulso', 'bullet_interest', 'bullet_settlement', 'surplus_received', 'reversal'];
+const TYPES = ['payment', 'avulso', 'bullet_interest', 'bullet_settlement', 'surplus_applied', 'reversal'];
 
 export const CashDayView: React.FC<Props> = ({ tenantId }) => {
   const { activeCompanyId } = useCompanyContext();
@@ -66,7 +66,7 @@ export const CashDayView: React.FC<Props> = ({ tenantId }) => {
         const txs: CashTxRow[] = []; const seenIds = new Set<string>();
         for (let from = 0; ; from += PAGE) {
           let q = supabase.from('payment_transactions')
-            .select('id,investment_id,installment_id,transaction_type,amount,payment_method,receipt_id,created_at')
+            .select('id,investment_id,installment_id,transaction_type,amount,payment_method,receipt_id,notes,created_at')
             .in('transaction_type', TYPES)
             .gte('created_at', startISO).lt('created_at', endISO)
             .order('created_at', { ascending: false })
@@ -214,7 +214,7 @@ export const CashDayView: React.FC<Props> = ({ tenantId }) => {
                     <div className="min-w-0">
                       <p className="text-sm font-semibold truncate" style={{ color: 'var(--text-primary)' }}>{i?.name || 'Cliente'}</p>
                       <p className="text-xs truncate" style={{ color: 'var(--text-muted)' }}>
-                        Contrato #{e.investment_id}{n ? ` · parcela ${n}` : e.type === 'avulso' ? ' · avulso' : e.type.startsWith('bullet') ? ' · bullet' : ''} · {fmtHour(e.created_at)}
+                        Contrato #{e.investment_id}{n ? ` · parcela ${n}` : e.type === 'avulso' ? ' · avulso' : e.type.startsWith('bullet') ? ' · bullet' : ''} · {fmtHour(e.created_at)}{e.surplus ? ` · inclui sobra de ${fmt(e.surplus)}` : ''}
                       </p>
                     </div>
                     <div className="text-right shrink-0">
