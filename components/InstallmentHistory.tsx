@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowLeft, CheckCircle, ChevronDown, ChevronRight, Clock
 import { Investment, LoanInstallment, PaymentTransaction } from '../types';
 import { fmtMoney, fmtDate, fmtDatetime, calcOutstanding, normalizeNum, getInstallmentModInfo } from './InstallmentDetailFlow';
 import { getSupabase } from '../services/supabase';
+import { summarizeSplitReceipt, orderParts } from '../services/paymentSplit';
 
 interface InstallmentHistoryProps {
   investment: Investment;
@@ -97,12 +98,17 @@ const InstallmentHistory: React.FC<InstallmentHistoryProps> = ({
             .reduce((s, t) => s + normalizeNum(t.amount), 0)
         : txs.filter(t => t.transaction_type === 'payment' || t.transaction_type === 'avulso')
             .reduce((s, t) => s + normalizeNum(t.amount), 0);
+      // Baixa dividida (formas diferentes na mesma parcela): total e formas pela mesma regra do Caixa do dia,
+      // para o card fechar com a soma das partes (inclui a sobra paga acima da parcela).
+      const split = isLegacy ? summarizeSplitReceipt(txs) : null;
       return {
         key,
         receipt_id: txs[0].receipt_id ?? null,
         received_at: paymentTx?.created_at ?? txs[0].created_at,
-        total_received: totalReceived,
-        payment_method: paymentTx?.payment_method,
+        total_received: split ? split.totalCents / 100 : totalReceived,
+        payment_method: split
+          ? orderParts(split.parts).map(p => `${p.method} ${fmtMoney(p.cents / 100)}`).join(' + ')
+          : paymentTx?.payment_method,
         transactions: txs,
         is_legacy: isLegacy,
       };

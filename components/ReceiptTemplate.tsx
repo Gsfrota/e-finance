@@ -9,6 +9,10 @@ interface ReceiptTemplateProps {
   tenant: Tenant;
   payerName?: string;
   paymentMethod?: string;
+  /** Baixa dividida: valor por forma (substitui o texto da forma única). */
+  paymentParts?: Array<{ method: string; amount: number }>;
+  /** Baixa dividida: total recebido nesta baixa (a soma das partes). */
+  receivedAmount?: number;
   companyName?: string;
   onClose?: () => void;
 }
@@ -18,6 +22,8 @@ const ReceiptTemplate: React.FC<ReceiptTemplateProps> = ({
   tenant,
   payerName,
   paymentMethod = 'PIX',
+  paymentParts,
+  receivedAmount,
   companyName,
   onClose,
 }) => {
@@ -27,7 +33,8 @@ const ReceiptTemplate: React.FC<ReceiptTemplateProps> = ({
 
   const paidDate = installment.paid_at ? new Date(installment.paid_at) : new Date();
   const clientName = payerName || 'Cliente';
-  const totalPaid = Number(installment.amount_paid);
+  // Baixa dividida: o total precisa fechar com as partes (Dinheiro + PIX = recebido nesta baixa)
+  const totalPaid = receivedAmount ?? Number(installment.amount_paid);
   const installmentAmount = Number(installment.amount_total);
   const hasPenalties = Number(installment.fine_amount) > 0 || Number(installment.interest_delay_amount) > 0;
 
@@ -97,7 +104,7 @@ const ReceiptTemplate: React.FC<ReceiptTemplateProps> = ({
       label: 'Encargos (multa/juros)',
       value: fmtCurrency(Number(installment.fine_amount) + Number(installment.interest_delay_amount)),
     }] : []),
-    { label: 'Forma de pagamento', value: paymentMethod },
+    { label: 'Forma de pagamento', value: paymentParts && paymentParts.length > 1 ? paymentParts.map(p => `${p.method} ${fmtCurrency(p.amount)}`).join(' + ') : paymentMethod },
     { label: 'Data do pagamento',  value: fmtPaidDate },
     { label: 'Horario do pagamento', value: fmtPaidTime },
   ];

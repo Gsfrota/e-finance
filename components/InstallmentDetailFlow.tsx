@@ -30,9 +30,13 @@ interface ActionSummary {
   discountPerInstallment?: number;
   latePaidNumbers?: number[];
 }
-import { getSupabase, parseSupabaseError } from '../services/supabase';
+import { getSupabase, parseSupabaseError, logError } from '../services/supabase';
 import { computeMetrics } from '../hooks/useContractDetail';
-import { logPaymentTransaction, calcBreakdown } from '../services/paymentAudit';
+import { logPaymentTransaction, logPaymentTransactions, calcBreakdown } from '../services/paymentAudit';
+import {
+  buildSplitLedgerRows, allocateWaterfall, makeLedgerRow, orderParts, splitLabel, toCents, validateSplit,
+  type LedgerRowSpec, type PaymentPart,
+} from '../services/paymentSplit';
 import { logEventFromSession } from '../services/eventLog';
 import ReceiptTemplate from './ReceiptTemplate';
 import { useCompanyContext } from '../services/companyScope';
@@ -52,6 +56,18 @@ export type InstallmentAction =
   | { type: 'interest';     installment: LoanInstallment };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+/** Opções de forma de pagamento (usadas nas partes da divisão; o select único mantém sua lista). */
+const SPLIT_METHOD_OPTIONS = ['Dinheiro', 'PIX', 'Transferência Bancária', 'Boleto Bancário', 'Cartão', 'Cheque'];
+
+/** UUID com fallback (PWA/celular antigo sem crypto.randomUUID). */
+const newLedgerId = (): string => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+    const r = Math.floor(Math.random() * 16);
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+  });
+};
 
 export const fmtMoney = (v: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v || 0);
@@ -546,6 +562,12 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
   const [isReceiptMode, setIsReceiptMode] = useState(false);
   const [offlineQueued, setOfflineQueued] = useState<OfflinePaymentIntent | null>(null);
   const [paymentMethod, setPaymentMethod] = useState('PIX');
+  // Dividir pagamento (v1): paymentMethod é a forma da parte 1; a parte 2 é o restante.
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  const [splitMethod2, setSplitMethod2] = useState('PIX');
+  const [splitAmount1, setSplitAmount1] = useState('');
+  const [splitReceipt, setSplitReceipt] = useState<{ label: string; received: number; parts: Array<{ method: string; amount: number }> } | null>(null);
+  const [ledgerWarning, setLedgerWarning] = useState<string | null>(null);
 
   // Pay step 2 state
   const [payStep, setPayStep]             = useState<1 | 'missed' | 2 | 'surplus'>(1);
@@ -591,6 +613,49 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
   const interestAmt           = useInterest && interestPercent ? remainder * (parseFloat(interestPercent) || 0) / 100 : 0;
   const remainderWithInterest = remainder + interestAmt;
   const discountPerInstallment = pendingInstallments.length > 0 ? surplus / pendingInstallments.length : 0;
+
+  // ── Dividir pagamento (v1) ────────────────────────────────────────────────
+  // Valida a divisão para o valor recebido. null = divisão desligada (caminho antigo, intocado).
+  const resolveSplit = (totalValue: number):
+    | { parts: PaymentPart[]; label: string; totalCents: number }
+    | { error: string }
+    | null => {
+    if (!splitEnabled) return null;
+    if (!online || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      return { error: 'Dividir pagamento exige conexão. Desfaça a divisão ou conecte-se para continuar.' };
+    }
+    if (installment.investment?.calculation_mode === 'interest_only') {
+      return { error: 'Dividir pagamento ainda não está disponível para contratos bullet.' };
+    }
+    const totalCents = toCents(totalValue);
+    const c1 = toCents(parseFloat(splitAmount1) || 0);
+    const parts: PaymentPart[] = [
+      { method: paymentMethod, cents: c1 },
+      { method: splitMethod2, cents: totalCents - c1 },
+    ];
+    const err = validateSplit(parts, totalCents);
+    if (err) return { error: err };
+    return { parts, label: splitLabel(parts.map(p => p.method)), totalCents };
+  };
+  const splitState = splitEnabled ? resolveSplit(amountVal) : null;
+  const splitPart2Cents = Math.max(0, toCents(amountVal) - toCents(parseFloat(splitAmount1) || 0));
+  const splitBulletKnown = installment.investment?.calculation_mode === 'interest_only';
+
+  // Grava as linhas do ledger de uma vez (BR-PAG-009: nunca silenciar). Falhou → aviso visível.
+  const persistLedger = async (rows: LedgerRowSpec[]) => {
+    const res = await logPaymentTransactions(rows);
+    if (res.error) {
+      logError('payment_transactions (dividir pagamento)', { message: res.error });
+      setLedgerWarning('Baixa aplicada, mas o registro no caixa falhou. Avise o suporte antes de repetir a baixa.');
+    }
+  };
+
+  const rememberSplitReceipt = (sp: { parts: PaymentPart[]; label: string }, received: number) =>
+    setSplitReceipt({
+      label: sp.label,
+      received,
+      parts: orderParts(sp.parts.map(p => ({ method: p.method, amount: p.cents / 100 }))),
+    });
 
   // Detecção de pagamento atrasado
   const isLatePayment = action.type === 'pay' && installment.due_date && paymentDate > installment.due_date.split('T')[0];
@@ -776,6 +841,10 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
     const val = parseFloat(amount);
     if (isNaN(val) || val <= 0) { setError('O valor deve ser maior que zero.'); return; }
     setError(null);
+    if (splitEnabled) {
+      const sp = resolveSplit(val);
+      if (sp && 'error' in sp) { setError(sp.error); return; }
+    }
     // CB-005/CB-007: contratos bullet roteiam para pay_bullet_interest_only.
     // CB-007: se investment não veio no join, busca calculation_mode como fallback.
     let calcMode = installment.investment?.calculation_mode;
@@ -832,6 +901,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
       }
     }
     if (calcMode === 'interest_only') {
+      if (splitEnabled) { setError('Dividir pagamento ainda não está disponível para contratos bullet.'); return; }
       if (!(await checkStaleAndRefresh())) return;
       await submitBulletPayment(val);
       return;
@@ -858,11 +928,171 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
     if (!(await checkStaleAndRefresh())) return;
     setLoading(true); setError(null);
     const supabase = getSupabase(); if (!supabase) return;
+    const splitRes = resolveSplit(amountVal);
+    if (splitRes && 'error' in splitRes) { setError(splitRes.error); setLoading(false); return; }
+    const sp = splitRes && !('error' in splitRes) ? splitRes : null;
     try {
       const effectiveSurplus = surplus;
       const effectiveAction = surplusAction === 'pay_late' ? 'pay_late' : surplusAction;
 
       const paidAtTs = paymentDate + 'T12:00:00';
+
+      // ── Dividir pagamento: mesmas RPCs com o total; só o ledger é repartido por forma ──
+      if (sp) {
+        const payCents = toCents(outstanding);
+        const surplusCents = sp.totalCents - payCents;
+        const ledgerBase = { tenant_id: installment.tenant_id, investment_id: installment.investment_id, installment_id: installment.id };
+        const payNotes = `Pagamento integral ${fmtMoney(outstanding)} (parcela #${installment.number})`;
+        const payBreakdown = calcBreakdown(installment, outstanding);
+        const extraRows: LedgerRowSpec[] = [];
+        let paidCurrent = false;
+        let surplusLedgerCents = 0; // quanto do excedente foi de fato aplicado
+        let surplusNotesFn: (amt: number) => string = () => '';
+        try {
+          const { error: payErr } = await supabase.rpc('pay_installment', {
+            p_installment_id: installment.id,
+            p_amount_paid: outstanding,
+            p_paid_at: paidAtTs,
+          });
+          if (payErr) throw payErr;
+          paidCurrent = true;
+
+          if (effectiveAction === 'pay_late') {
+            const alloc0 = allocateWaterfall(sp.parts, [{ key: 'payment', cents: payCents }, { key: 'surplus', cents: surplusCents }]);
+            const lateLabel = alloc0.surplus.length ? splitLabel(alloc0.surplus.map(l => l.method)) : sp.label;
+            let remaining = surplus;
+            const paidNumbers: number[] = [];
+            surplusNotesFn = amt => `Excedente ${fmtMoney(amt)} → parcelas atrasadas #${paidNumbers.join(', #')}`;
+            for (const late of latePaymentPreview) {
+              if (remaining <= 0.01) break;
+              const toPay = Math.min(remaining, late.outstanding);
+              const { error: latePayErr } = await supabase.rpc('pay_installment', {
+                p_installment_id: late.id,
+                p_amount_paid: toPay,
+                p_paid_at: paidAtTs,
+              });
+              if (latePayErr) throw latePayErr;
+              const noteText = toPay >= late.outstanding - 0.01
+                ? `Quitada com excedente da parcela #${installment.number}`
+                : `Pgto parcial (${fmtMoney(toPay)}) com excedente da parcela #${installment.number}`;
+              await supabase.from('loan_installments')
+                .update({ notes: noteText, payment_method: lateLabel })
+                .eq('id', late.id);
+              extraRows.push(makeLedgerRow({ ...ledgerBase, installment_id: late.id }, newLedgerId(), {
+                transaction_type: 'surplus_received',
+                amount: toPay,
+                related_installment_id: installment.id,
+                related_installment_number: installment.number,
+                payment_method: lateLabel,
+                notes: noteText,
+              }));
+              paidNumbers.push(late.number);
+              surplusLedgerCents += toCents(toPay);
+              remaining -= toPay;
+            }
+            if (remaining <= 0.01) surplusLedgerCents = surplusCents;
+
+            await supabase.from('loan_installments')
+              .update({
+                notes: `Excedente de ${fmtMoney(surplus)} → parcelas atrasadas #${paidNumbers.join(', #')}`,
+                payment_method: sp.label,
+              })
+              .eq('id', installment.id);
+
+            if (remaining > 0.01) {
+              const { error: residualErr } = await supabase.rpc('apply_surplus_action', {
+                p_installment_id: installment.id,
+                p_surplus_amount: remaining,
+                p_action: postLateAction as 'next' | 'last' | 'spread',
+                p_paid_at: paidAtTs,
+              });
+              if (residualErr) throw residualErr;
+              surplusLedgerCents = surplusCents;
+              const residualLabel = postLateAction === 'next' ? 'próxima parcela'
+                : postLateAction === 'last' ? 'última parcela' : 'distribuído';
+              extraRows.push(makeLedgerRow(ledgerBase, newLedgerId(), {
+                transaction_type: 'surplus_applied',
+                amount: remaining,
+                payment_method: lateLabel, // "Sobra de" não é contada pelo Caixa
+                notes: `Sobra de ${fmtMoney(remaining)} após quitar atrasadas → ${residualLabel}`,
+              }));
+            }
+            setActionSummary({
+              type: 'surplus',
+              paidAmount: outstanding,
+              installmentNumber: installment.number,
+              surplusAmount: surplus,
+              surplusAction: 'pay_late',
+              latePaidNumbers: paidNumbers,
+            });
+          } else {
+            const { data: surplusLeftover, error: surplusErr } = await supabase.rpc('apply_surplus_action', {
+              p_installment_id: installment.id,
+              p_surplus_amount: effectiveSurplus,
+              p_action: surplusAction as 'next' | 'last' | 'spread',
+              p_paid_at: paidAtTs,
+            });
+            if (surplusErr) throw surplusErr;
+            surplusLedgerCents = surplusCents;
+            if (surplusLeftover > 0.01) console.warn('[apply_surplus_action] sobra não aplicada:', surplusLeftover);
+
+            const surplusDestNum = surplusAction === 'next' ? context.nextInst?.number : surplusAction === 'last' ? context.lastInst?.number : undefined;
+            surplusNotesFn = amt => surplusAction === 'next'
+              ? `Pago com excedente de ${fmtMoney(amt)} → descontado da parcela #${context.nextInst?.number}`
+              : surplusAction === 'last'
+              ? `Pago com excedente de ${fmtMoney(amt)} → descontado da parcela #${context.lastInst?.number}`
+              : `Pago com excedente de ${fmtMoney(amt)} → distribuído em ${pendingInstallments.length} parcelas`;
+            await supabase.from('loan_installments')
+              .update({ payment_method: sp.label, notes: surplusNotesFn(effectiveSurplus) })
+              .eq('id', installment.id);
+            setActionSummary({
+              type: 'surplus',
+              paidAmount: outstanding,
+              installmentNumber: installment.number,
+              surplusAmount: effectiveSurplus,
+              surplusAction,
+              surplusDestNumber: surplusDestNum,
+              surplusSpreadCount: pendingInstallments.length,
+              discountPerInstallment,
+            });
+          }
+
+          rememberSplitReceipt(sp, amountVal);
+          installment.amount_paid = (installment.amount_paid || 0) + outstanding;
+          installment.status = 'paid';
+          installment.paid_at = paymentDate + 'T12:00:00';
+          logEventFromSession({
+            tenant_id: installment.tenant_id,
+            event_category: 'payment',
+            event_type: 'payment_confirmed',
+            entity_type: 'loan_installment',
+            entity_id: installment.id,
+            context: {
+              installment_number: installment.number, amount: amountVal, payment_method: sp.label,
+              payment_parts: sp.parts.map(p => ({ method: p.method, amount: p.cents / 100 })),
+            },
+          });
+          onSuccess(); setIsReceiptMode(true);
+        } catch (splitErr: any) {
+          const naoAplicado = surplusCents - surplusLedgerCents;
+          setError(parseSupabaseError(splitErr) + (paidCurrent && naoAplicado > 0
+            ? ` A parcela #${installment.number} foi paga, mas ${fmtMoney(naoAplicado / 100)} do excedente NÃO foi aplicado. Confira o histórico antes de repetir.`
+            : ''));
+        } finally {
+          // A fila do ledger é descarregada também em caso de exceção: o que foi aplicado fica registrado.
+          if (paidCurrent) {
+            const built = buildSplitLedgerRows({
+              base: ledgerBase,
+              parts: sp.parts,
+              newId: newLedgerId,
+              payment: { cents: payCents, breakdown: payBreakdown, notes: payNotes },
+              surplus: surplusLedgerCents > 0 ? { cents: surplusLedgerCents, notes: surplusNotesFn } : undefined,
+            });
+            await persistLedger([...built.rows, ...extraRows]);
+          }
+        }
+        return;
+      }
 
       if (effectiveAction === 'pay_late') {
         // 1. Paga parcela atual
@@ -1069,6 +1299,10 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
     const supabase = getSupabase(); if (!supabase) return;
     // Verificação anti-duplicidade (caso venha do handlePayStep2 ou handleMissedStep)
     if (!(await checkStaleAndRefresh())) { setLoading(false); return; }
+    const splitRes = resolveSplit(val);
+    if (splitRes && 'error' in splitRes) { setError(splitRes.error); setLoading(false); return; }
+    const sp = splitRes && !('error' in splitRes) ? splitRes : null;
+    const methodLabel = sp ? sp.label : paymentMethod;
     try {
       // Se houve falta com juros, aplicar interest_delay_amount antes do pagamento
       if (useMissedInterest && missedInterestRate) {
@@ -1109,7 +1343,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
       }
 
       // Persiste método de pagamento (non-critical — ignora erro)
-      await supabase.from('loan_installments').update({ payment_method: paymentMethod }).eq('id', installment.id);
+      await supabase.from('loan_installments').update({ payment_method: methodLabel }).eq('id', installment.id);
       const instOutstanding = calcOutstanding(installment);
       const isPartialPayment = val < instOutstanding - 0.01;
       // Nota e resumo da ação
@@ -1125,9 +1359,32 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
         setActionSummary({ type: 'exact', paidAmount: val, installmentNumber: installment.number });
       }
 
+      // Dividir pagamento: ledger por forma, em lote (tudo ou nada, com retentativa idempotente)
+      if (sp) {
+        const rem = Math.max(0, instOutstanding - val);
+        const built = buildSplitLedgerRows({
+          base: { tenant_id: installment.tenant_id, investment_id: installment.investment_id, installment_id: installment.id },
+          parts: sp.parts,
+          newId: newLedgerId,
+          payment: {
+            cents: sp.totalCents,
+            breakdown: calcBreakdown(installment, val),
+            notes: isPartialPayment
+              ? `Pagamento parcial ${fmtMoney(val)} de ${fmtMoney(instOutstanding)} (parcela #${installment.number})`
+              : `Pagamento integral ${fmtMoney(val)} (parcela #${installment.number})`,
+          },
+          deferred: action2 ? {
+            amount: rem,
+            notes: `Saldo ${fmtMoney(rem)} diferido → ${action2 === 'new' ? 'nova parcela' : `parcela #${action2 === 'next' ? context.nextInst?.number : context.lastInst?.number}`}`,
+          } : undefined,
+        });
+        rememberSplitReceipt(sp, val);
+        await persistLedger(built.rows);
+      }
+
       // Auditoria: log da transação de pagamento
       const breakdown = calcBreakdown(installment, val);
-      logPaymentTransaction({
+      if (!sp) logPaymentTransaction({
         tenant_id: installment.tenant_id,
         investment_id: installment.investment_id,
         installment_id: installment.id,
@@ -1141,7 +1398,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
       });
 
       // Auditoria: log do deferimento do saldo restante
-      if (action2) {
+      if (action2 && !sp) {
         const rem = Math.max(0, instOutstanding - val);
         logPaymentTransaction({
           tenant_id: installment.tenant_id,
@@ -1164,7 +1421,10 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
         event_type: isPartialPayment ? 'payment_partial' : 'payment_confirmed',
         entity_type: 'loan_installment',
         entity_id: installment.id,
-        context: { installment_number: installment.number, amount: val, payment_method: paymentMethod },
+        context: {
+          installment_number: installment.number, amount: val, payment_method: methodLabel,
+          ...(sp ? { payment_parts: sp.parts.map(p => ({ method: p.method, amount: p.cents / 100 })) } : {}),
+        },
       });
 
       onSuccess(); setIsReceiptMode(true);
@@ -1367,11 +1627,24 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
 
   const inputCls = "w-full bg-[color:var(--bg-soft)] border border-[color:var(--border-strong)] rounded-xl pr-4 py-3.5 text-[color:var(--text-primary)] font-mono text-lg outline-none focus:ring-2 transition-all";
 
-  const errorBlock = error && (
-    <div className="bg-[color:var(--accent-danger-subtle)] border border-[color:var(--accent-danger-border)] p-3 rounded-xl text-[color:var(--accent-danger)] text-xs flex items-center gap-2">
-      <AlertTriangle size={14} /> {error}
+  const ledgerWarningBlock = ledgerWarning && (
+    <div role="alert" className="bg-[color:var(--accent-warning-subtle)] border border-[color:var(--accent-warning-border)] p-3 rounded-xl text-[color:var(--accent-warning)] text-xs flex items-center gap-2">
+      <AlertTriangle size={14} className="shrink-0" /> {ledgerWarning}
     </div>
   );
+  const errorBlock = (error || ledgerWarning) && (
+    <>
+      {error && (
+        <div className="bg-[color:var(--accent-danger-subtle)] border border-[color:var(--accent-danger-border)] p-3 rounded-xl text-[color:var(--accent-danger)] text-xs flex items-center gap-2">
+          <AlertTriangle size={14} /> {error}
+        </div>
+      )}
+      {ledgerWarningBlock}
+    </>
+  );
+  const splitFormaText = splitReceipt
+    ? splitReceipt.parts.map(p => `${p.method} ${fmtMoney(p.amount)}`).join(' + ')
+    : paymentMethod;
 
   if (offlineQueued) {
     return (
@@ -1419,8 +1692,11 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
           <button onClick={onBack} className="rounded-full p-2 text-[color:var(--text-muted)] hover:bg-[color:var(--bg-soft)] transition-colors"><ArrowLeft size={20} /></button>
           <h2 className="type-subheading text-[color:var(--text-primary)]">Comprovante</h2>
         </div>
+        {ledgerWarningBlock}
         <div className="flex-1 overflow-y-auto" style={{ background: "#0a0a0f" }}>
           <ReceiptTemplate installment={installment} tenant={tenant} companyName={activeCompany?.name}
+            paymentMethod={splitReceipt ? splitReceipt.label : paymentMethod}
+            paymentParts={splitReceipt?.parts} receivedAmount={splitReceipt?.received}
             payerName={payerName || (installment as any).investment?.payer?.full_name} onClose={onBack} />
         </div>
       </div>
@@ -1454,7 +1730,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
                 <SummaryRow label="Parcela quitada" value={`#${sm.installmentNumber}`} />
                 <div style={{ height: 1, background: 'var(--border-subtle)' }} />
                 <SummaryRow label="Valor recebido" value={fmtMoney(sm.paidAmount)} accent />
-                <SummaryRow label="Forma" value={paymentMethod} />
+                <SummaryRow label="Forma" value={splitFormaText} />
               </>
             )}
             {sm?.type === 'partial' && (
@@ -1487,9 +1763,11 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
                 />
               </>
             )}
+            {splitReceipt && sm?.type !== 'exact' && <SummaryRow label="Forma" value={splitFormaText} />}
             {!sm && (
               <SummaryRow label="Pagamento registrado" value="com sucesso" accent />
             )}
+            {ledgerWarningBlock}
           </div>
 
           <button
@@ -1556,6 +1834,44 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
                 </div>
               )}
             </div>
+            {splitEnabled && (
+              <div className="space-y-3 rounded-2xl p-4" style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }} data-testid="split-payment">
+                <div className="flex items-center justify-between">
+                  <label className="block type-label text-[color:var(--text-faint)]">Dividir pagamento</label>
+                  <button type="button" onClick={() => setSplitEnabled(false)}
+                    className="type-caption text-[color:var(--text-muted)] underline">Desfazer divisão</button>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <select aria-label="Forma da parte 1" value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)}
+                    className="w-full bg-[color:var(--bg-soft)] border border-[color:var(--border-strong)] rounded-xl px-3 py-3 text-[color:var(--text-primary)] outline-none text-sm">
+                    {SPLIT_METHOD_OPTIONS.filter(m => m !== splitMethod2).map(m => <option key={m} value={m}>{m}</option>)}
+                  </select>
+                  <input aria-label="Valor da parte 1" type="number" step="0.01" min="0" inputMode="decimal" value={splitAmount1}
+                    onChange={e => { setSplitAmount1(e.target.value); setError(null); }} placeholder="0,00"
+                    className="w-full bg-[color:var(--bg-soft)] border border-[color:var(--border-strong)] rounded-xl px-3 py-3 text-[color:var(--text-primary)] font-mono outline-none text-sm" />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <select aria-label="Forma da parte 2" value={splitMethod2} onChange={e => setSplitMethod2(e.target.value)}
+                    className="w-full bg-[color:var(--bg-soft)] border border-[color:var(--border-strong)] rounded-xl px-3 py-3 text-[color:var(--text-primary)] outline-none text-sm">
+                    {SPLIT_METHOD_OPTIONS.filter(m => m !== paymentMethod).map(m => <option key={m} value={m}>{m}</option>)}
+                  </select>
+                  <div aria-label="Valor da parte 2 (restante)" className="w-full rounded-xl px-3 py-3 font-mono text-sm text-[color:var(--text-muted)]"
+                    style={{ background: 'var(--bg-soft)', border: '1px dashed var(--border-strong)' }}>
+                    {fmtMoney(splitPart2Cents / 100)} <span className="type-caption">restante</span>
+                  </div>
+                </div>
+                {splitState && 'error' in splitState
+                  ? (splitAmount1 !== '' || !online) && (
+                      <p className="type-caption text-[color:var(--accent-warning)]">{splitState.error}</p>
+                    )
+                  : splitState && 'parts' in splitState && (
+                      <p className="type-caption text-[color:var(--accent-positive)]">
+                        {splitState.parts.map(p => `${p.method} ${fmtMoney(p.cents / 100)}`).join(' + ')} = {fmtMoney(amountVal)}
+                      </p>
+                    )}
+              </div>
+            )}
+            {!splitEnabled && (
             <div>
               <label className="block type-label text-[color:var(--text-faint)] mb-2">Forma de Pagamento</label>
               <select value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)}
@@ -1567,7 +1883,25 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
                 <option value="Cartão">Cartão</option>
                 <option value="Cheque">Cheque</option>
               </select>
+              {!online ? (
+                <p className="mt-2 type-caption text-[color:var(--text-faint)]">Dividir pagamento exige conexão.</p>
+              ) : splitBulletKnown ? (
+                <p className="mt-2 type-caption text-[color:var(--text-faint)]">Dividir pagamento ainda não está disponível para bullet.</p>
+              ) : (
+                <button type="button" data-testid="split-payment-toggle"
+                  onClick={() => {
+                    const m1 = paymentMethod === 'PIX' ? 'Dinheiro' : paymentMethod;
+                    setPaymentMethod(m1);
+                    setSplitMethod2(m1 === 'PIX' ? 'Dinheiro' : 'PIX');
+                    setSplitAmount1('');
+                    setSplitEnabled(true);
+                  }}
+                  className="mt-2 type-caption text-[color:var(--accent-steel)] underline">
+                  Dividir pagamento (parte em dinheiro, parte em PIX)
+                </button>
+              )}
             </div>
+            )}
             <div>
               <label className="block type-label text-[color:var(--text-faint)] mb-2">Data do Pagamento</label>
               <div className="relative">
