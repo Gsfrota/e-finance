@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { toPng } from 'html-to-image';
 import { LoanInstallment, Tenant } from '../types';
 import { Share2, X, Loader2 } from 'lucide-react';
+import { buildReceiptAmountRows } from '../services/paymentSplit';
 
 interface ReceiptTemplateProps {
   installment: LoanInstallment;
@@ -15,6 +16,11 @@ interface ReceiptTemplateProps {
   receivedAmount?: number;
   /** Baixa dividida: amount_paid da parcela ANTES desta baixa. */
   paidBeforeAmount?: number;
+  /** Baixa com sobra: parte aplicada nesta parcela. */
+  appliedAmount?: number;
+  /** Baixa com sobra: valor que foi para outra(s) parcela(s) e o destino em texto. */
+  surplusAmount?: number;
+  surplusDest?: string;
   companyName?: string;
   onClose?: () => void;
 }
@@ -27,6 +33,9 @@ const ReceiptTemplate: React.FC<ReceiptTemplateProps> = ({
   paymentParts,
   receivedAmount,
   paidBeforeAmount,
+  appliedAmount,
+  surplusAmount,
+  surplusDest,
   companyName,
   onClose,
 }) => {
@@ -40,7 +49,9 @@ const ReceiptTemplate: React.FC<ReceiptTemplateProps> = ({
   const totalPaid = receivedAmount ?? Number(installment.amount_paid);
   const isSplit = !!paymentParts && paymentParts.length > 1;
   // Baixa dividida: o pago antes vem capturado antes da baixa (não dá para derivar de amount_paid quando há excedente)
-  const paidBefore = isSplit ? Math.max(0, paidBeforeAmount ?? 0) : 0;
+  const hasSurplus = (surplusAmount ?? 0) > 0.005;
+  const detailed = isSplit || hasSurplus;
+  const paidBefore = detailed ? Math.max(0, paidBeforeAmount ?? 0) : 0;
   const installmentAmount = Number(installment.amount_total);
   const hasPenalties = Number(installment.fine_amount) > 0 || Number(installment.interest_delay_amount) > 0;
 
@@ -105,14 +116,11 @@ const ReceiptTemplate: React.FC<ReceiptTemplateProps> = ({
   const rows = [
     { label: 'Parcela Vencimento', value: fmtDate(installment.due_date) },
     { label: 'Valor da parcela',   value: fmtCurrency(installmentAmount) },
-    ...(isSplit
-      ? [
-          { label: 'Recebido nesta baixa', value: fmtCurrency(totalPaid) },
-          ...(paidBefore > 0.005 ? [
-            { label: 'Pago anteriormente', value: fmtCurrency(paidBefore) },
-            { label: 'Total pago na parcela', value: fmtCurrency(Number(installment.amount_paid)) },
-          ] : []),
-        ]
+    ...(detailed
+      ? buildReceiptAmountRows({
+          received: totalPaid, applied: appliedAmount, surplus: surplusAmount, surplusDest,
+          paidBefore, parts: paymentParts, fmt: fmtCurrency,
+        })
       : [{ label: 'Pagamentos realizados', value: fmtCurrency(totalPaid) }]),
     ...(hasPenalties ? [{
       label: 'Encargos (multa/juros)',

@@ -35,7 +35,7 @@ import { computeMetrics } from '../hooks/useContractDetail';
 import { logPaymentTransaction, logPaymentTransactions, calcBreakdown, fetchPaidReceiptInfo } from '../services/paymentAudit';
 import {
   buildSplitLedgerRows, allocateWaterfall, makeLedgerRow, orderParts, splitLabel, toCents, fromCents, validateSplit,
-  type LedgerRowSpec, type PaymentPart, type PaidReceiptInfo,
+  surplusDestText, type SurplusDestAction, type LedgerRowSpec, type PaymentPart, type PaidReceiptInfo,
 } from '../services/paymentSplit';
 import { logEventFromSession } from '../services/eventLog';
 import ReceiptTemplate from './ReceiptTemplate';
@@ -566,7 +566,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
   const [splitEnabled, setSplitEnabled] = useState(false);
   const [splitMethod2, setSplitMethod2] = useState('PIX');
   const [splitAmount1, setSplitAmount1] = useState('');
-  const [splitReceipt, setSplitReceipt] = useState<{ label: string; received: number; paidBefore: number; parts: Array<{ method: string; amount: number }> } | null>(null);
+  const [splitReceipt, setSplitReceipt] = useState<{ label: string; received: number; paidBefore: number; parts: Array<{ method: string; amount: number }>; applied?: number; surplus?: number; surplusDest?: string } | null>(null);
   const [ledgerWarning, setLedgerWarning] = useState<string | null>(null);
   // Comprovante reaberto de parcela já paga: forma(s) reais vindas do ledger/parcela (nunca o 'PIX' padrão da tela)
   const [reopenReceipt, setReopenReceipt] = useState<PaidReceiptInfo | null>(null);
@@ -668,13 +668,22 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
     }
   };
 
-  const rememberSplitReceipt = (sp: { parts: PaymentPart[]; label: string }, received: number) =>
+  // Guarda os dados do recibo ANTES da mutação local da baixa (paidBefore lê installment.amount_paid).
+  // extra: baixa com sobra — aplicado nesta parcela, sobra e destino (o recibo precisa fechar a conta).
+  const rememberReceipt = (
+    label: string, parts: PaymentPart[], received: number,
+    extra?: { applied: number; surplus: number; dest: string },
+  ) =>
     setSplitReceipt({
-      label: sp.label,
+      label,
       received,
-      paidBefore: Number(installment.amount_paid) || 0, // capturado antes da mutação local da baixa
-      parts: orderParts(sp.parts.map(p => ({ method: p.method, amount: p.cents / 100 }))),
+      paidBefore: Number(installment.amount_paid) || 0,
+      parts: orderParts(parts.map(p => ({ method: p.method, amount: p.cents / 100 }))),
+      ...(extra ? { applied: extra.applied, surplus: extra.surplus, surplusDest: extra.dest } : {}),
     });
+  const rememberSplitReceipt = (sp: { parts: PaymentPart[]; label: string }, received: number) =>
+    rememberReceipt(sp.label, sp.parts, received);
+  const lateResidualLabel = postLateAction === 'next' ? 'próxima parcela' : postLateAction === 'last' ? 'última parcela' : 'distribuída';
 
   // Detecção de pagamento atrasado
   const isLatePayment = action.type === 'pay' && installment.due_date && paymentDate > installment.due_date.split('T')[0];
@@ -977,6 +986,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
         let paidCurrent = false;
         let surplusLedgerCents = 0; // quanto do excedente foi de fato aplicado
         let surplusNotesFn: (amt: number) => string = () => '';
+        let receiptDest = ''; // destino da sobra, para o recibo
         let ledgerFlushed = false;
         const flushLedger = async () => {
           if (!paidCurrent || ledgerFlushed) return;
@@ -1033,6 +1043,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
               remaining -= toPay;
             }
             if (remaining <= 0.01) surplusLedgerCents = surplusCents;
+            receiptDest = surplusDestText('pay_late', { lateNumbers: paidNumbers, residual: remaining > 0.01 ? lateResidualLabel : undefined });
 
             await supabase.from('loan_installments')
               .update({
@@ -1079,6 +1090,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
             if (surplusLeftover > 0.01) console.warn('[apply_surplus_action] sobra não aplicada:', surplusLeftover);
 
             const surplusDestNum = surplusAction === 'next' ? context.nextInst?.number : surplusAction === 'last' ? context.lastInst?.number : undefined;
+            receiptDest = surplusDestText(surplusAction as SurplusDestAction, { nextNumber: context.nextInst?.number, lastNumber: context.lastInst?.number, spreadCount: pendingInstallments.length });
             surplusNotesFn = amt => surplusAction === 'next'
               ? `Pago com excedente de ${fmtMoney(amt)} → descontado da parcela #${context.nextInst?.number}`
               : surplusAction === 'last'
@@ -1099,7 +1111,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
             });
           }
 
-          rememberSplitReceipt(sp, amountVal);
+          rememberReceipt(sp.label, sp.parts, amountVal, { applied: outstanding, surplus: surplusCents / 100, dest: receiptDest });
           installment.amount_paid = (installment.amount_paid || 0) + outstanding;
           installment.status = 'paid';
           installment.paid_at = paymentDate + 'T12:00:00';
@@ -1238,6 +1250,10 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
           surplusAction: 'pay_late',
           latePaidNumbers: paidNumbers,
         });
+        rememberReceipt(paymentMethod, [], amountVal, {
+          applied: outstanding, surplus,
+          dest: surplusDestText('pay_late', { lateNumbers: paidNumbers, residual: remaining > 0.01 ? lateResidualLabel : undefined }),
+        });
         installment.amount_paid = (installment.amount_paid || 0) + outstanding;
         installment.status = 'paid';
         installment.paid_at = paymentDate + 'T12:00:00';
@@ -1302,6 +1318,10 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
         surplusDestNumber: surplusDestNum,
         surplusSpreadCount: pendingInstallments.length,
         discountPerInstallment,
+      });
+      rememberReceipt(paymentMethod, [], amountVal, {
+        applied: outstanding, surplus: effectiveSurplus,
+        dest: surplusDestText(surplusAction as SurplusDestAction, { nextNumber: context.nextInst?.number, lastNumber: context.lastInst?.number, spreadCount: pendingInstallments.length }),
       });
       installment.amount_paid = (installment.amount_paid || 0) + outstanding;
       installment.status = 'paid';
@@ -1739,6 +1759,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
           <ReceiptTemplate installment={installment} tenant={tenant} companyName={activeCompany?.name}
             paymentMethod={rc ? rc.label : paymentMethod}
             paymentParts={rc?.parts} receivedAmount={rc?.received} paidBeforeAmount={rc?.paidBefore}
+            appliedAmount={rc?.applied} surplusAmount={rc?.surplus} surplusDest={rc?.surplusDest}
             payerName={payerName || (installment as any).investment?.payer?.full_name} onClose={closeReceipt} />
         </div>
       </div>

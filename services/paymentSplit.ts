@@ -314,10 +314,13 @@ export interface PaidReceiptInfo {
 
 /**
  * Forma real de uma parcela paga, para reabrir o comprovante. Fonte: ledger da parcela, só as linhas
- * contadas pelo Caixa POSTERIORES ao último estorno de dinheiro ('reversal' com amount > 0; a reversão de
- * falta tem amount 0 e não zera nada). Trava de segurança: a soma tem que bater com amount_paid da parcela
- * (tolerância 1 centavo); senão (ledger incompleto, baixa legada, sobra de outra parcela) NÃO mostra a
- * quebra por forma: usa loan_installments.payment_method (ou "Não informado") e total = amount_paid.
+ * POSTERIORES ao último estorno de dinheiro ('reversal' com amount > 0; a reversão de falta tem amount 0).
+ * Total mostrado = sempre amount_paid. A quebra POR FORMA (com valores) só aparece quando:
+ *  - não há linha de sobra (surplus_applied/surplus_received) da parcela depois do estorno — a sobra pode ter
+ *    ido para outra parcela e "fechar por coincidência" —, e
+ *  - a soma das linhas contadas bate com amount_paid (tolerância 1 centavo).
+ * Fora disso, mostra só as formas distintas das linhas contadas (Dinheiro, PIX, demais), ou a forma da parcela
+ * se não há linhas, ou "Não informado".
  */
 export function resolvePaidReceiptInfo(
   installmentMethod: string | null | undefined,
@@ -325,7 +328,6 @@ export function resolvePaidReceiptInfo(
   amountPaid = 0,
 ): PaidReceiptInfo {
   const fallback = installmentMethod?.trim() || '';
-  const safe: PaidReceiptInfo = { label: fallback || 'Não informado', received: amountPaid, paidBefore: 0, parts: [] };
 
   // ordem cronológica (estável: empate mantém a ordem recebida)
   const ordered = txs
@@ -347,15 +349,62 @@ export function resolvePaidReceiptInfo(
   }
   const parts = orderParts(Array.from(byMethod.values()));
   const totalCents = parts.reduce((s, x) => s + x.cents, 0);
-  // soma do ledger precisa fechar com o pago da parcela; senão não inventa quebra
-  if (parts.length === 0 || amountPaid <= 0 || Math.abs(totalCents - toCents(amountPaid)) > 1) return safe;
-  if (parts.length > 1) {
-    return {
-      label: splitLabel(parts.map(x => x.method)),
-      received: amountPaid,
-      paidBefore: 0,
-      parts: parts.map(x => ({ method: x.method, amount: x.cents / 100 })),
-    };
+  const label = parts.length ? splitLabel(parts.map(x => x.method)) : (fallback || 'Não informado');
+  const safe: PaidReceiptInfo = { label, received: amountPaid, paidBefore: 0, parts: [] };
+
+  const hasSurplus = live.some(t => t.transaction_type === 'surplus_applied' || t.transaction_type === 'surplus_received');
+  if (hasSurplus || parts.length < 2 || amountPaid <= 0 || Math.abs(totalCents - toCents(amountPaid)) > 1) return safe;
+  return {
+    label,
+    received: amountPaid,
+    paidBefore: 0,
+    parts: parts.map(x => ({ method: x.method, amount: x.cents / 100 })),
+  };
+}
+
+export type SurplusDestAction = 'next' | 'last' | 'spread' | 'pay_late';
+
+/** Destino da sobra para o recibo: "parcela nº 4", "distribuída em 3 parcelas", "parcelas atrasadas nº 2, 3". */
+export function surplusDestText(
+  action: SurplusDestAction,
+  o: { nextNumber?: number; lastNumber?: number; spreadCount?: number; lateNumbers?: number[]; residual?: string },
+): string {
+  if (action === 'next') return o.nextNumber != null ? `parcela nº ${o.nextNumber}` : 'próxima parcela';
+  if (action === 'last') return o.lastNumber != null ? `parcela nº ${o.lastNumber}` : 'última parcela';
+  if (action === 'spread') return o.spreadCount ? `distribuída em ${o.spreadCount} parcelas` : 'distribuída';
+  const late = o.lateNumbers?.length ? `parcelas atrasadas nº ${o.lateNumbers.join(', ')}` : 'parcelas atrasadas';
+  return o.residual ? `${late} e ${o.residual}` : late;
+}
+
+export interface ReceiptAmountsInput {
+  /** total recebido nesta baixa (inclui a sobra) */
+  received: number;
+  /** parte aplicada NESTA parcela (default: received) */
+  applied?: number;
+  surplus?: number;
+  surplusDest?: string;
+  /** amount_paid da parcela ANTES desta baixa */
+  paidBefore?: number;
+  parts?: Array<{ method: string; amount: number }>;
+  fmt: (n: number) => string;
+}
+
+/** Linhas de valores do recibo da baixa, sempre fechando: total na parcela = pago antes + aplicado nesta parcela. */
+export function buildReceiptAmountRows(i: ReceiptAmountsInput): Array<{ label: string; value: string }> {
+  const surplus = Math.max(0, i.surplus ?? 0);
+  const hasSurplus = surplus > 0.005;
+  const applied = i.applied ?? i.received;
+  const before = Math.max(0, i.paidBefore ?? 0);
+  const split = (i.parts?.length ?? 0) > 1;
+  const rows: Array<{ label: string; value: string }> = [{
+    label: 'Recebido nesta baixa',
+    value: i.fmt(i.received) + (split ? ` (${i.parts!.map(x => `${x.method} ${i.fmt(x.amount)}`).join(' + ')})` : ''),
+  }];
+  if (hasSurplus) {
+    rows.push({ label: 'Aplicado nesta parcela', value: i.fmt(applied) });
+    rows.push({ label: 'Sobra', value: `${i.fmt(surplus)} → ${i.surplusDest || 'outra parcela'}` });
   }
-  return { label: fallback.includes('+') ? fallback : parts[0].method, received: amountPaid, paidBefore: 0, parts: [] };
+  if (before > 0.005) rows.push({ label: 'Pago anteriormente', value: i.fmt(before) });
+  if (hasSurplus || before > 0.005) rows.push({ label: 'Total pago na parcela', value: i.fmt(before + applied) });
+  return rows;
 }

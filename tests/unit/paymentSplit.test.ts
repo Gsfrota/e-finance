@@ -8,7 +8,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   allocateWaterfall, buildSplitLedgerRows, makeLedgerRow, splitLabel, summarizeSplitReceipt, surplusCashLines,
-  toCents, fromCents, validateSplit, resolvePaidReceiptInfo,
+  toCents, fromCents, validateSplit, resolvePaidReceiptInfo, buildReceiptAmountRows, surplusDestText,
   type LedgerRowSpec, type PaymentPart,
 } from '@/services/paymentSplit';
 import { aggregateCashDay, type CashTxRow } from '@/services/cashDay';
@@ -479,13 +479,67 @@ describe('resolvePaidReceiptInfo (comprovante reaberto)', () => {
   });
   it('soma divergente do amount_paid cai na forma da parcela, sem quebra', () => {
     const r = resolvePaidReceiptInfo('Dinheiro', [tx('Dinheiro', 240), tx('PIX', 200)], 330);
-    expect(r).toEqual({ label: 'Dinheiro', received: 330, paidBefore: 0, parts: [] });
-    expect(resolvePaidReceiptInfo(null, [tx('PIX', 990)], 330).label).toBe('Não informado');
+    expect(r).toEqual({ label: 'Dinheiro + PIX', received: 330, paidBefore: 0, parts: [] });
+    expect(resolvePaidReceiptInfo(null, [tx('PIX', 990)], 330).label).toBe('PIX');
+  });
+  it('com sobra (surplus_applied/received) depois do estorno: sem valores por forma, forma = Dinheiro + PIX', () => {
+    const r = resolvePaidReceiptInfo('PIX', [
+      { ...tx('Dinheiro', 600), notes: null }, tx('PIX', 700),
+      { ...tx('PIX', 100, 'surplus_applied'), notes: 'Pago com excedente de R$ 100,00 → descontado da parcela #4' },
+    ], 1300);
+    expect(r.parts).toEqual([]);
+    expect(r.label).toBe('Dinheiro + PIX');
+    expect(r.received).toBe(1300);
+  });
+  it('sobra recebida + Dinheiro 300 + PIX 700: forma Dinheiro + PIX, não só PIX', () => {
+    const r = resolvePaidReceiptInfo('PIX', [
+      tx('Dinheiro', 300), tx('PIX', 700),
+      { ...tx('PIX', 100, 'surplus_applied'), notes: 'Excedente R$ 100,00 → parcelas atrasadas #2' },
+    ], 1100);
+    expect(r.label).toBe('Dinheiro + PIX');
+    expect(r.parts).toEqual([]);
+  });
+  it('sobra ANTES do estorno não bloqueia a quebra do refeito', () => {
+    const r = resolvePaidReceiptInfo('PIX', [
+      tx('PIX', 100, 'surplus_received'), tx(null, 440, 'reversal'), tx('Dinheiro', 140), tx('PIX', 300),
+    ], 440);
+    expect(r.parts).toHaveLength(2);
   });
   it('sem ledger usa a forma da parcela; sem nada, "Não informado"', () => {
     expect(resolvePaidReceiptInfo('Dinheiro + PIX', [], 150).label).toBe('Dinheiro + PIX');
     expect(resolvePaidReceiptInfo('Cartão', [], 10).label).toBe('Cartão');
     expect(resolvePaidReceiptInfo(null, [], 10).label).toBe('Não informado');
     expect(resolvePaidReceiptInfo('  ', [tx(null, 10)], 10).label).toBe('Não informado');
+  });
+});
+
+describe('buildReceiptAmountRows / surplusDestText (recibo imediato fecha a conta)', () => {
+  const fmt = (n: number) => 'R$ ' + n.toFixed(2).replace('.', ',');
+  it('baixa dividida com sobra: 1.200 com 100 pagos, recebido 1.300 (Dinheiro 600 + PIX 700), sobra para #4', () => {
+    const rows = buildReceiptAmountRows({
+      received: 1300, applied: 1100, surplus: 100, surplusDest: surplusDestText('next', { nextNumber: 4 }),
+      paidBefore: 100, parts: [{ method: 'Dinheiro', amount: 600 }, { method: 'PIX', amount: 700 }], fmt,
+    });
+    expect(rows).toEqual([
+      { label: 'Recebido nesta baixa', value: 'R$ 1300,00 (Dinheiro R$ 600,00 + PIX R$ 700,00)' },
+      { label: 'Aplicado nesta parcela', value: 'R$ 1100,00' },
+      { label: 'Sobra', value: 'R$ 100,00 → parcela nº 4' },
+      { label: 'Pago anteriormente', value: 'R$ 100,00' },
+      { label: 'Total pago na parcela', value: 'R$ 1200,00' },
+    ]);
+  });
+  it('não-split com sobra e sem pago anterior: total = aplicado', () => {
+    const rows = buildReceiptAmountRows({ received: 1100, applied: 1000, surplus: 100, surplusDest: 'distribuída em 3 parcelas', paidBefore: 0, fmt });
+    expect(rows.map(r => r.label)).toEqual(['Recebido nesta baixa', 'Aplicado nesta parcela', 'Sobra', 'Total pago na parcela']);
+    expect(rows[3].value).toBe('R$ 1000,00');
+  });
+  it('sem sobra e sem pago anterior: só o recebido', () => {
+    expect(buildReceiptAmountRows({ received: 150, fmt })).toEqual([{ label: 'Recebido nesta baixa', value: 'R$ 150,00' }]);
+  });
+  it('destinos da sobra', () => {
+    expect(surplusDestText('last', { lastNumber: 12 })).toBe('parcela nº 12');
+    expect(surplusDestText('spread', { spreadCount: 3 })).toBe('distribuída em 3 parcelas');
+    expect(surplusDestText('pay_late', { lateNumbers: [2, 3] })).toBe('parcelas atrasadas nº 2, 3');
+    expect(surplusDestText('pay_late', { lateNumbers: [2], residual: 'próxima parcela' })).toBe('parcelas atrasadas nº 2 e próxima parcela');
   });
 });
