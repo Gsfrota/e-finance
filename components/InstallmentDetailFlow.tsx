@@ -948,6 +948,19 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
         let paidCurrent = false;
         let surplusLedgerCents = 0; // quanto do excedente foi de fato aplicado
         let surplusNotesFn: (amt: number) => string = () => '';
+        let ledgerFlushed = false;
+        const flushLedger = async () => {
+          if (!paidCurrent || ledgerFlushed) return;
+          ledgerFlushed = true;
+          const built = buildSplitLedgerRows({
+            base: ledgerBase,
+            parts: sp.parts,
+            newId: newLedgerId,
+            payment: { cents: payCents, breakdown: payBreakdown, notes: payNotes },
+            surplus: surplusLedgerCents > 0 ? { cents: surplusLedgerCents, notes: surplusNotesFn } : undefined,
+          });
+          await persistLedger([...built.rows, ...extraRows]);
+        };
         try {
           const { error: payErr } = await supabase.rpc('pay_installment', {
             p_installment_id: installment.id,
@@ -1072,6 +1085,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
               payment_parts: sp.parts.map(p => ({ method: p.method, amount: p.cents / 100 })),
             },
           });
+          await flushLedger(); // grava o ledger antes do refetch do onSuccess
           onSuccess(); setIsReceiptMode(true);
         } catch (splitErr: any) {
           const naoAplicado = surplusCents - surplusLedgerCents;
@@ -1080,16 +1094,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
             : ''));
         } finally {
           // A fila do ledger é descarregada também em caso de exceção: o que foi aplicado fica registrado.
-          if (paidCurrent) {
-            const built = buildSplitLedgerRows({
-              base: ledgerBase,
-              parts: sp.parts,
-              newId: newLedgerId,
-              payment: { cents: payCents, breakdown: payBreakdown, notes: payNotes },
-              surplus: surplusLedgerCents > 0 ? { cents: surplusLedgerCents, notes: surplusNotesFn } : undefined,
-            });
-            await persistLedger([...built.rows, ...extraRows]);
-          }
+          await flushLedger();
         }
         return;
       }

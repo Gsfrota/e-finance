@@ -257,7 +257,7 @@ describe('buildSplitLedgerRows + Caixa do dia', () => {
     }
   });
 
-  it('caso 10 — sem dividir (1 forma) grava o mesmo conteúdo de hoje', () => {
+  it('caso 10 — o helper com 1 forma gera o mesmo conteúdo da linha única (o caminho antigo do componente não passa por ele)', () => {
     const i = inst();
     const r = buildSplitLedgerRows({
       base, parts: [{ method: 'PIX', cents: 15000 }], newId,
@@ -349,6 +349,24 @@ describe('logPaymentTransactions (lote idempotente)', () => {
     expect(res.error).toMatch(/outra/);
     expect(insert).toHaveBeenCalledTimes(2);
   });
+  it('caso 10b — logPaymentTransaction (caminho SEM divisão) grava o payload exato de hoje', async () => {
+    const insert = vi.fn().mockResolvedValue({ error: null });
+    vi.resetModules();
+    vi.doMock('@/services/supabase', () => ({ getSupabase: () => ({ from: (t: string) => { expect(t).toBe('payment_transactions'); return { insert }; } }) }));
+    vi.doMock('../../services/supabase', () => ({ getSupabase: () => ({ from: () => ({ insert }) }) }));
+    const { logPaymentTransaction } = await import('@/services/paymentAudit');
+    await logPaymentTransaction({
+      tenant_id: 't1', investment_id: 7, installment_id: 'inst-1', transaction_type: 'payment',
+      amount: 100, principal_portion: 80, interest_portion: 20, payment_method: 'PIX', notes: 'Pagamento integral R$ 100,00 (parcela #3)',
+    });
+    expect(insert).toHaveBeenCalledTimes(1);
+    expect(insert).toHaveBeenCalledWith({
+      tenant_id: 't1', investment_id: 7, installment_id: 'inst-1', transaction_type: 'payment',
+      amount: 100, principal_portion: 80, interest_portion: 20, extras_portion: 0,
+      payment_method: 'PIX', notes: 'Pagamento integral R$ 100,00 (parcela #3)',
+    });
+  });
+
   it('exceção de rede vira erro devolvido', async () => {
     const insert = vi.fn().mockRejectedValue(new Error('Failed to fetch'));
     const log = await load(insert);
