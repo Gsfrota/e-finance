@@ -66,6 +66,13 @@ describe('cashDay', () => {
     expect(isSurplusCash(sa('Sobra de R$ 60,00 após quitar atrasadas → próxima'))).toBe(false);
     expect(isSurplusCash(sa('Excedente de R$ 50,00'))).toBe(false);
     expect(isSurplusCash(sa('R$ 50,00 recebido via excedente'))).toBe(false);
+    expect(isSurplusCash(sa('pago com excedente de R$ 50,00'))).toBe(true);
+    expect(isSurplusCash(sa('PAGO COM EXCEDENTE de R$ 50,00'))).toBe(true);
+    expect(isCashIn(sa('EXCEDENTE R$ 420,00 → parcelas atrasadas'))).toBe(true);
+    expect(isSurplusCash(sa('excedente r$ 420,00'))).toBe(true);
+    expect(isSurplusCash(sa('SOBRA DE R$ 60,00 após quitar'))).toBe(false);
+    expect(isSurplusCash(sa('EXCEDENTE DE R$ 50,00'))).toBe(false);
+    expect(isSurplusCash(sa('excedente de R$ 50,00'))).toBe(false);
     expect(isSurplusCash(sa(null))).toBe(false);
     expect(isSurplusCash(sa('Pago com excedente de R$ 50,00', 'r1'))).toBe(false);
     expect(isSurplusCash(sa('Excedente R$ 420,00 → parcelas atrasadas', 'r1'))).toBe(false);

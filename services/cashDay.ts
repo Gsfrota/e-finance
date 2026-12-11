@@ -42,7 +42,7 @@ const COUNTED_ALWAYS = new Set(['payment', 'avulso', 'bullet_interest', 'bullet_
 export function isSurplusCash(row: Pick<CashTxRow, 'transaction_type' | 'receipt_id' | 'notes'>): boolean {
   if (row.transaction_type !== 'surplus_applied' || row.receipt_id) return false;
   const n = (row.notes ?? '').trim();
-  return n.startsWith('Pago com excedente') || /^Excedente R\$/.test(n);
+  return /^pago com excedente/i.test(n) || /^excedente R\$/i.test(n);
 }
 
 export function isCashIn(row: Pick<CashTxRow, 'transaction_type' | 'receipt_id' | 'notes'>): boolean {
