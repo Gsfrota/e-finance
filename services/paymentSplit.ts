@@ -313,15 +313,30 @@ export interface PaidReceiptInfo {
 }
 
 /**
- * Forma real de uma parcela paga, para reabrir o comprovante. Fonte: ledger (linhas contadas pelo Caixa,
- * da parcela) e, na falta dele, loan_installments.payment_method. Sem nada gravado: "Não informado" (nunca "PIX").
+ * Forma real de uma parcela paga, para reabrir o comprovante. Fonte: ledger da parcela, só as linhas
+ * contadas pelo Caixa POSTERIORES ao último estorno de dinheiro ('reversal' com amount > 0; a reversão de
+ * falta tem amount 0 e não zera nada). Trava de segurança: a soma tem que bater com amount_paid da parcela
+ * (tolerância 1 centavo); senão (ledger incompleto, baixa legada, sobra de outra parcela) NÃO mostra a
+ * quebra por forma: usa loan_installments.payment_method (ou "Não informado") e total = amount_paid.
  */
 export function resolvePaidReceiptInfo(
   installmentMethod: string | null | undefined,
-  txs: SplitReceiptTx[],
+  txs: Array<SplitReceiptTx & { created_at?: string | null }>,
   amountPaid = 0,
 ): PaidReceiptInfo {
-  const counted = txs.filter(t => isCashIn(t as any) && toCents(Number(t.amount ?? 0)) > 0 && !!t.payment_method?.trim());
+  const fallback = installmentMethod?.trim() || '';
+  const safe: PaidReceiptInfo = { label: fallback || 'Não informado', received: amountPaid, paidBefore: 0, parts: [] };
+
+  // ordem cronológica (estável: empate mantém a ordem recebida)
+  const ordered = txs
+    .map((t, i) => ({ t, i }))
+    .sort((a, b) => String(a.t.created_at ?? '').localeCompare(String(b.t.created_at ?? '')) || a.i - b.i)
+    .map(x => x.t);
+  let lastRev = -1;
+  ordered.forEach((t, i) => { if (t.transaction_type === 'reversal' && toCents(Number(t.amount ?? 0)) > 0) lastRev = i; });
+  const live = ordered.slice(lastRev + 1);
+
+  const counted = live.filter(t => isCashIn(t as any) && toCents(Number(t.amount ?? 0)) > 0 && !!t.payment_method?.trim());
   const byMethod = new Map<string, PaymentPart>();
   for (const t of counted) {
     const m = t.payment_method!.trim();
@@ -330,17 +345,17 @@ export function resolvePaidReceiptInfo(
     cur.cents += toCents(Number(t.amount ?? 0));
     byMethod.set(k, cur);
   }
-  const fallback = installmentMethod?.trim() || '';
   const parts = orderParts(Array.from(byMethod.values()));
   const totalCents = parts.reduce((s, x) => s + x.cents, 0);
+  // soma do ledger precisa fechar com o pago da parcela; senão não inventa quebra
+  if (parts.length === 0 || amountPaid <= 0 || Math.abs(totalCents - toCents(amountPaid)) > 1) return safe;
   if (parts.length > 1) {
     return {
       label: splitLabel(parts.map(x => x.method)),
-      received: totalCents / 100,
+      received: amountPaid,
       paidBefore: 0,
       parts: parts.map(x => ({ method: x.method, amount: x.cents / 100 })),
     };
   }
-  const label = fallback.includes('+') ? fallback : (parts[0]?.method || fallback || 'Não informado');
-  return { label, received: amountPaid, paidBefore: 0, parts: [] };
+  return { label: fallback.includes('+') ? fallback : parts[0].method, received: amountPaid, paidBefore: 0, parts: [] };
 }

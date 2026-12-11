@@ -101,8 +101,9 @@ export const fetchPaidReceiptInfo = async (
     if (supabase) {
       const { data, error } = await supabase
         .from('payment_transactions')
-        .select('installment_id, transaction_type, amount, payment_method, receipt_id, notes')
-        .eq('installment_id', installment.id);
+        .select('installment_id, transaction_type, amount, payment_method, receipt_id, notes, created_at')
+        .eq('installment_id', installment.id)
+        .order('created_at', { ascending: true });
       if (!error && data) return resolvePaidReceiptInfo(installment.payment_method, data as any[], amountPaid);
     }
   } catch { /* offline/erro: cai na forma gravada na parcela */ }

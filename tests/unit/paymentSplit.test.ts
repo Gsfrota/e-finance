@@ -446,8 +446,10 @@ describe("arredondamento unico a centavos", () => {
 });
 
 describe('resolvePaidReceiptInfo (comprovante reaberto)', () => {
+  let n = 0;
   const tx = (method: string | null, amount: number, type = 'payment') =>
-    ({ installment_id: 'i1', transaction_type: type, amount, payment_method: method, receipt_id: null, notes: null });
+    ({ installment_id: 'i1', transaction_type: type, amount, payment_method: method, receipt_id: null, notes: null,
+       created_at: `2026-12-01T10:${String(n++).padStart(2, '0')}:00Z` });
   it('Dinheiro único (ledger) nunca vira PIX', () => {
     const r = resolvePaidReceiptInfo('Dinheiro', [tx('Dinheiro', 150)], 150);
     expect(r.label).toBe('Dinheiro');
@@ -459,6 +461,26 @@ describe('resolvePaidReceiptInfo (comprovante reaberto)', () => {
     expect(r.parts).toEqual([{ method: 'Dinheiro', amount: 100 }, { method: 'PIX', amount: 50 }]);
     expect(r.received).toBe(150);
     expect(r.paidBefore).toBe(0);
+  });
+  it('estorno e refeito: só conta depois do último estorno (caso real 440)', () => {
+    const r = resolvePaidReceiptInfo('Dinheiro + PIX', [
+      tx('Dinheiro', 240), tx('PIX', 200), tx(null, 440, 'reversal'), tx('Dinheiro', 140), tx('PIX', 300),
+    ], 440);
+    expect(r.parts).toEqual([{ method: 'Dinheiro', amount: 140 }, { method: 'PIX', amount: 300 }]);
+    expect(r.received).toBe(440);
+  });
+  it('reversão de falta (amount 0) não zera o histórico', () => {
+    const r = resolvePaidReceiptInfo('Dinheiro + PIX', [tx('Dinheiro', 100), tx(null, 0, 'reversal'), tx('PIX', 50)], 150);
+    expect(r.parts).toHaveLength(2);
+  });
+  it('várias baixas na mesma parcela (parcial + resto, formas diferentes) somam o pago', () => {
+    const r = resolvePaidReceiptInfo('Dinheiro + PIX', [tx('PIX', 200), tx('Dinheiro', 140), tx('PIX', 100)], 440);
+    expect(r.parts).toEqual([{ method: 'Dinheiro', amount: 140 }, { method: 'PIX', amount: 300 }]);
+  });
+  it('soma divergente do amount_paid cai na forma da parcela, sem quebra', () => {
+    const r = resolvePaidReceiptInfo('Dinheiro', [tx('Dinheiro', 240), tx('PIX', 200)], 330);
+    expect(r).toEqual({ label: 'Dinheiro', received: 330, paidBefore: 0, parts: [] });
+    expect(resolvePaidReceiptInfo(null, [tx('PIX', 990)], 330).label).toBe('Não informado');
   });
   it('sem ledger usa a forma da parcela; sem nada, "Não informado"', () => {
     expect(resolvePaidReceiptInfo('Dinheiro + PIX', [], 150).label).toBe('Dinheiro + PIX');
