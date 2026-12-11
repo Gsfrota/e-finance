@@ -7,7 +7,8 @@ import { getBrazilToday, addDaysBR, toBrazilYMD } from '../services/dateUtils';
 import { X, CheckCircle2, Calendar, DollarSign, Loader2, AlertTriangle, RefreshCw, Pencil, Save, Printer, Percent, ArrowDownToLine, ArrowRight, Plus, ChevronLeft, TrendingUp, Layers, ChevronDown, ChevronUp } from 'lucide-react';
 import { parseSupabaseError } from '../services/supabase';
 import ReceiptTemplate from './ReceiptTemplate';
-import { logPaymentTransaction, calcBreakdown } from '../services/paymentAudit';
+import { logPaymentTransaction, calcBreakdown, fetchPaidReceiptInfo } from '../services/paymentAudit';
+import type { PaidReceiptInfo } from '../services/paymentSplit';
 import { logEventFromSession } from '../services/eventLog';
 import { useCompanyContext } from '../services/companyScope';
 
@@ -125,6 +126,9 @@ export const PaymentModal: React.FC<BaseModalProps> = ({ isOpen, onClose, onSucc
   const [loading, setLoading]         = useState(false);
   const [error, setError]             = useState<string | null>(null);
   const [isReceiptMode, setIsReceiptMode] = useState(false);
+  // Comprovante reaberto de parcela paga: forma real (ledger/parcela), nunca o 'PIX' padrão
+  const [reopenReceipt, setReopenReceipt] = useState<PaidReceiptInfo | null>(null);
+  const [reopenPending, setReopenPending] = useState(false);
 
   const outstanding = calculateOutstanding(installment);
   const amountVal   = parseFloat(amount) || 0;
@@ -217,7 +221,14 @@ export const PaymentModal: React.FC<BaseModalProps> = ({ isOpen, onClose, onSucc
       setLastUnpaidNumber(0);
       setOverpaymentAction('discard');
       setIsReceiptMode(installment.status === 'paid');
-      if (installment.status !== 'paid') setAmount(outstanding.toFixed(2));
+      setReopenReceipt(null);
+      if (installment.status !== 'paid') { setReopenPending(false); setAmount(outstanding.toFixed(2)); }
+      else {
+        setReopenPending(true);
+        let cancelled = false;
+        fetchPaidReceiptInfo(installment).then(info => { if (!cancelled) { setReopenReceipt(info); setReopenPending(false); } });
+        return () => { cancelled = true; };
+      }
     }
   }, [isOpen, installment, outstanding]);
 
@@ -700,10 +711,12 @@ export const PaymentModal: React.FC<BaseModalProps> = ({ isOpen, onClose, onSucc
   if (!isOpen || !installment) return null;
 
   // ── Receipt mode ─────────────────────────────────────────────────────────────
+  if (isReceiptMode && reopenPending) return null;
   if (isReceiptMode && tenant) {
     return ReactDOM.createPortal(
       <div data-html2canvas-ignore="true" style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#0d0d14' }} onClick={(e) => e.stopPropagation()}>
-        <ReceiptTemplate installment={installment} tenant={tenant} companyName={activeCompany?.name} payerName={payerName || installment.investment?.payer?.full_name} paymentMethod={paymentMethod} onClose={onClose} />
+        <ReceiptTemplate installment={installment} tenant={tenant} companyName={activeCompany?.name} payerName={payerName || installment.investment?.payer?.full_name} paymentMethod={reopenReceipt ? reopenReceipt.label : paymentMethod}
+          paymentParts={reopenReceipt?.parts} receivedAmount={reopenReceipt?.parts.length ? reopenReceipt.received : undefined} paidBeforeAmount={reopenReceipt ? 0 : undefined} onClose={onClose} />
       </div>,
       document.body
     );

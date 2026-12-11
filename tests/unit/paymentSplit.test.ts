@@ -8,7 +8,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   allocateWaterfall, buildSplitLedgerRows, makeLedgerRow, splitLabel, summarizeSplitReceipt, surplusCashLines,
-  toCents, fromCents, validateSplit,
+  toCents, fromCents, validateSplit, resolvePaidReceiptInfo,
   type LedgerRowSpec, type PaymentPart,
 } from '@/services/paymentSplit';
 import { aggregateCashDay, type CashTxRow } from '@/services/cashDay';
@@ -56,7 +56,8 @@ describe('toCents / splitLabel / validateSplit', () => {
     expect(validateSplit([D(75), P(75)], 15000)).toBeNull();
     expect(validateSplit([D(75), D(75)], 15000)).toMatch(/formas diferentes/);
     expect(validateSplit([D(0), P(150)], 15000)).toMatch(/pelo menos R\$ 0,01/);
-    expect(validateSplit([D(150), P(0)], 15000)).toMatch(/pelo menos R\$ 0,01/);
+    expect(validateSplit([D(150), P(0)], 15000)).toBe('A primeira parte deve ser menor que o total (R$ 150,00).');
+    expect(validateSplit([D(200), P(-50)], 15000)).toMatch(/primeira parte deve ser menor que o total/);
     expect(validateSplit([D(70), P(70)], 15000)).toMatch(/soma das partes/);
     expect(validateSplit([D(100), P(50), D(1)], 15000)).toMatch(/exatamente 2/);
     expect(validateSplit([D(75), P(75)], 0)).toMatch(/maior que zero/);
@@ -441,5 +442,28 @@ describe("arredondamento unico a centavos", () => {
     expect(v).toBe(33.34);
     expect(fromCents(toCents(v))).toBe(v);
     expect(fromCents(toCents(100.1))).toBe(100.1);
+  });
+});
+
+describe('resolvePaidReceiptInfo (comprovante reaberto)', () => {
+  const tx = (method: string | null, amount: number, type = 'payment') =>
+    ({ installment_id: 'i1', transaction_type: type, amount, payment_method: method, receipt_id: null, notes: null });
+  it('Dinheiro único (ledger) nunca vira PIX', () => {
+    const r = resolvePaidReceiptInfo('Dinheiro', [tx('Dinheiro', 150)], 150);
+    expect(r.label).toBe('Dinheiro');
+    expect(r.parts).toEqual([]);
+  });
+  it('Dinheiro + PIX no ledger mostra as partes e o total', () => {
+    const r = resolvePaidReceiptInfo('Dinheiro + PIX', [tx('PIX', 50), tx('Dinheiro', 100)], 150);
+    expect(r.label).toBe('Dinheiro + PIX');
+    expect(r.parts).toEqual([{ method: 'Dinheiro', amount: 100 }, { method: 'PIX', amount: 50 }]);
+    expect(r.received).toBe(150);
+    expect(r.paidBefore).toBe(0);
+  });
+  it('sem ledger usa a forma da parcela; sem nada, "Não informado"', () => {
+    expect(resolvePaidReceiptInfo('Dinheiro + PIX', [], 150).label).toBe('Dinheiro + PIX');
+    expect(resolvePaidReceiptInfo('Cartão', [], 10).label).toBe('Cartão');
+    expect(resolvePaidReceiptInfo(null, [], 10).label).toBe('Não informado');
+    expect(resolvePaidReceiptInfo('  ', [tx(null, 10)], 10).label).toBe('Não informado');
   });
 });

@@ -4,7 +4,7 @@
  */
 import { LoanInstallment } from '../types';
 import { getSupabase } from './supabase';
-import type { LedgerRowSpec } from './paymentSplit';
+import { resolvePaidReceiptInfo, type LedgerRowSpec, type PaidReceiptInfo } from './paymentSplit';
 
 const normalizeNum = (val: any): number => {
   if (val === null || val === undefined) return 0;
@@ -89,4 +89,22 @@ export const calcBreakdown = (inst: LoanInstallment, paidAmount: number) => {
     interest_portion: paidAmount * (interest / obligation),
     extras_portion: paidAmount * ((fine + delay) / obligation),
   };
+};
+
+/** Forma real para reabrir o comprovante de uma parcela paga (ledger → parcela → "Não informado"). Nunca lança. */
+export const fetchPaidReceiptInfo = async (
+  installment: Pick<LoanInstallment, 'id' | 'payment_method' | 'amount_paid'>,
+): Promise<PaidReceiptInfo> => {
+  const amountPaid = Number(installment.amount_paid) || 0;
+  try {
+    const supabase = getSupabase();
+    if (supabase) {
+      const { data, error } = await supabase
+        .from('payment_transactions')
+        .select('installment_id, transaction_type, amount, payment_method, receipt_id, notes')
+        .eq('installment_id', installment.id);
+      if (!error && data) return resolvePaidReceiptInfo(installment.payment_method, data as any[], amountPaid);
+    }
+  } catch { /* offline/erro: cai na forma gravada na parcela */ }
+  return resolvePaidReceiptInfo(installment.payment_method, [], amountPaid);
 };

@@ -2,7 +2,7 @@
  * Telas compartilhadas de detalhe/ação de parcela.
  * Usadas em ContractDetail e CollectionDashboard.
  */
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   ArrowLeft, CheckCircle2, AlertTriangle, Loader2, Clock3,
   DollarSign, Calendar, Percent, RefreshCw, Save, XCircle,
@@ -32,10 +32,10 @@ interface ActionSummary {
 }
 import { getSupabase, parseSupabaseError, logError } from '../services/supabase';
 import { computeMetrics } from '../hooks/useContractDetail';
-import { logPaymentTransaction, logPaymentTransactions, calcBreakdown } from '../services/paymentAudit';
+import { logPaymentTransaction, logPaymentTransactions, calcBreakdown, fetchPaidReceiptInfo } from '../services/paymentAudit';
 import {
   buildSplitLedgerRows, allocateWaterfall, makeLedgerRow, orderParts, splitLabel, toCents, fromCents, validateSplit,
-  type LedgerRowSpec, type PaymentPart,
+  type LedgerRowSpec, type PaymentPart, type PaidReceiptInfo,
 } from '../services/paymentSplit';
 import { logEventFromSession } from '../services/eventLog';
 import ReceiptTemplate from './ReceiptTemplate';
@@ -568,6 +568,22 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
   const [splitAmount1, setSplitAmount1] = useState('');
   const [splitReceipt, setSplitReceipt] = useState<{ label: string; received: number; paidBefore: number; parts: Array<{ method: string; amount: number }> } | null>(null);
   const [ledgerWarning, setLedgerWarning] = useState<string | null>(null);
+  // Comprovante reaberto de parcela já paga: forma(s) reais vindas do ledger/parcela (nunca o 'PIX' padrão da tela)
+  const [reopenReceipt, setReopenReceipt] = useState<PaidReceiptInfo | null>(null);
+  const [reopenPending, setReopenPending] = useState(false);
+  // PAG-001 AC8: a baixa NÃO chama onSuccess na hora (o pai desmontaria o fluxo e o recibo nunca apareceria).
+  // O onSuccess (refetch/update otimista) roda UMA vez quando o usuário fecha o recibo, ou ao desmontar.
+  const successPendingRef = useRef(false);
+  const onSuccessRef = useRef(onSuccess);
+  onSuccessRef.current = onSuccess;
+  const finishWithReceipt = () => { successPendingRef.current = true; setIsReceiptMode(true); };
+  const closeReceipt = () => {
+    if (successPendingRef.current) { successPendingRef.current = false; onSuccess(); }
+    else onBack();
+  };
+  useEffect(() => () => {
+    if (successPendingRef.current) { successPendingRef.current = false; onSuccessRef.current(); }
+  }, []);
 
   // Pay step 2 state
   const [payStep, setPayStep]             = useState<1 | 'missed' | 2 | 'surplus'>(1);
@@ -710,6 +726,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
 
   useEffect(() => {
     setError(null); setIsReceiptMode(false); setOfflineQueued(null); setActionSummary(null);
+    setReopenReceipt(null); setReopenPending(false);
     setPayStep(1); setDeferAction('last'); setUseInterest(false); setInterestPercent(''); setContext({ nextInst: null, lastInst: null });
     setSurplusAction('next'); setPendingInstallments([]); setShowSpreadPreview(false);
     setLateInstallments([]); setShowLatePreview(false); setPostLateAction('next');
@@ -717,7 +734,12 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
     setUseMissedInterest(false); setMissedInterestRate('');
     setDeferredInstallment(null); setRemoveDeferral(false);
     if (action.type === 'pay') {
-      if (installment.status === 'paid') { setIsReceiptMode(true); }
+      if (installment.status === 'paid') {
+        setIsReceiptMode(true); setReopenPending(true);
+        let cancelled = false;
+        fetchPaidReceiptInfo(installment).then(info => { if (!cancelled) { setReopenReceipt(info); setReopenPending(false); } });
+        return () => { cancelled = true; };
+      }
       else { setAmount(outstanding.toFixed(2)); }
     } else if (action.type === 'refinance') {
       setAmount('0.00');
@@ -834,7 +856,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
       installment.amount_paid = normalizeNum(installment.amount_paid) + val;
       installment.status      = quitou ? 'paid' : 'partial';
       if (quitou) installment.paid_at = paymentDate + 'T12:00:00';
-      onSuccess(); setIsReceiptMode(true);
+      finishWithReceipt();
     } catch (e: any) { setError(parseSupabaseError(e)); }
     finally { setLoading(false); }
   };
@@ -1093,7 +1115,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
             },
           });
           await flushLedger(); // grava o ledger antes do refetch do onSuccess
-          onSuccess(); setIsReceiptMode(true);
+          finishWithReceipt();
         } catch (splitErr: any) {
           const naoAplicado = surplusCents - surplusLedgerCents;
           setError(parseSupabaseError(splitErr) + (paidCurrent && naoAplicado > 0
@@ -1219,7 +1241,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
         installment.amount_paid = (installment.amount_paid || 0) + outstanding;
         installment.status = 'paid';
         installment.paid_at = paymentDate + 'T12:00:00';
-        onSuccess(); setIsReceiptMode(true);
+        finishWithReceipt();
         return;
       }
 
@@ -1284,7 +1306,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
       installment.amount_paid = (installment.amount_paid || 0) + outstanding;
       installment.status = 'paid';
       installment.paid_at = paymentDate + 'T12:00:00';
-      onSuccess(); setIsReceiptMode(true);
+      finishWithReceipt();
     } catch (e: any) { setError(parseSupabaseError(e)); }
     finally { setLoading(false); }
   };
@@ -1439,7 +1461,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
         },
       });
 
-      onSuccess(); setIsReceiptMode(true);
+      finishWithReceipt();
     } catch (e: any) { setError(parseSupabaseError(e)); }
     finally { setLoading(false); }
   };
@@ -1697,19 +1719,27 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
     );
   }
 
+  if (isReceiptMode && reopenPending) {
+    return (
+      <div className="flex h-full items-center justify-center" style={{ background: 'var(--bg-base)' }}>
+        <Loader2 size={28} className="animate-spin text-[color:var(--text-muted)]" />
+      </div>
+    );
+  }
   if (isReceiptMode && tenant) {
+    const rc = splitReceipt ?? reopenReceipt;
     return (
       <div className="flex h-full flex-col">
         <div className="flex items-center gap-3 border-b border-[color:var(--border-subtle)] px-4 py-4">
-          <button onClick={onBack} className="rounded-full p-2 text-[color:var(--text-muted)] hover:bg-[color:var(--bg-soft)] transition-colors"><ArrowLeft size={20} /></button>
+          <button onClick={closeReceipt} className="rounded-full p-2 text-[color:var(--text-muted)] hover:bg-[color:var(--bg-soft)] transition-colors"><ArrowLeft size={20} /></button>
           <h2 className="type-subheading text-[color:var(--text-primary)]">Comprovante</h2>
         </div>
         {ledgerWarningBlock}
         <div className="flex-1 overflow-y-auto" style={{ background: "#0a0a0f" }}>
           <ReceiptTemplate installment={installment} tenant={tenant} companyName={activeCompany?.name}
-            paymentMethod={splitReceipt ? splitReceipt.label : paymentMethod}
-            paymentParts={splitReceipt?.parts} receivedAmount={splitReceipt?.received} paidBeforeAmount={splitReceipt?.paidBefore}
-            payerName={payerName || (installment as any).investment?.payer?.full_name} onClose={onBack} />
+            paymentMethod={rc ? rc.label : paymentMethod}
+            paymentParts={rc?.parts} receivedAmount={rc?.received} paidBeforeAmount={rc?.paidBefore}
+            payerName={payerName || (installment as any).investment?.payer?.full_name} onClose={closeReceipt} />
         </div>
       </div>
     );
@@ -1719,7 +1749,7 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
     return (
       <div className="flex h-full flex-col" style={{ background: 'var(--bg-base)' }}>
         <div className="flex items-center gap-3 border-b border-[color:var(--border-subtle)] px-4 py-4" style={{ background: 'var(--bg-elevated)' }}>
-          <button onClick={onBack} className="rounded-full p-2 text-[color:var(--text-muted)] hover:bg-[color:var(--bg-soft)] transition-colors"><ArrowLeft size={20} /></button>
+          <button onClick={closeReceipt} className="rounded-full p-2 text-[color:var(--text-muted)] hover:bg-[color:var(--bg-soft)] transition-colors"><ArrowLeft size={20} /></button>
           <h2 className="type-subheading text-[color:var(--text-primary)]">Baixa Confirmada</h2>
         </div>
         <div className="flex-1 flex flex-col items-center justify-center gap-6 px-6 py-8">

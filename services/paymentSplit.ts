@@ -79,6 +79,9 @@ export function splitLabel(methods: string[]): string {
   return uniq.join(' + ');
 }
 
+const fmtBRL = (cents: number): string =>
+  new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100).replace(/\u00a0/g, ' ');
+
 /** Valida a divisão. Devolve a mensagem (PT-BR) do primeiro problema, ou null se está ok. */
 export function validateSplit(parts: PaymentPart[], totalCents: number): string | null {
   if (parts.length !== 2) return 'Dividir pagamento aceita exatamente 2 formas.';
@@ -86,6 +89,10 @@ export function validateSplit(parts: PaymentPart[], totalCents: number): string 
   if (parts.some(p => !p.method || !p.method.trim())) return 'Escolha a forma de cada parte.';
   if (norm(parts[0].method) === norm(parts[1].method)) {
     return 'Escolha formas diferentes ou desfaça a divisão.';
+  }
+  // Parte 1 >= total: a parte 2 (restante) ficaria zero/negativa — mensagem específica
+  if (Number.isInteger(parts[0].cents) && parts[0].cents >= totalCents) {
+    return `A primeira parte deve ser menor que o total (${fmtBRL(totalCents)}).`;
   }
   if (parts.some(p => !Number.isInteger(p.cents) || p.cents < 1)) {
     return 'Cada parte precisa ser de pelo menos R$ 0,01. Para uma forma só, desfaça a divisão.';
@@ -292,4 +299,48 @@ export function summarizeSplitReceipt(txs: SplitReceiptTx[]): { totalCents: numb
   }
   const parts = Array.from(byMethod.values()).sort((a, b) => methodRank(a.method) - methodRank(b.method) || norm(a.method).localeCompare(norm(b.method)));
   return { totalCents, parts };
+}
+
+/** Forma(s) a mostrar num comprovante reaberto de parcela já paga. */
+export interface PaidReceiptInfo {
+  label: string;
+  /** total recebido (soma das partes) */
+  received: number;
+  /** sempre 0 ao reabrir: o recibo mostra o total pago na parcela */
+  paidBefore: number;
+  /** >1 itens só quando o ledger tem formas diferentes na parcela; senão vazio */
+  parts: Array<{ method: string; amount: number }>;
+}
+
+/**
+ * Forma real de uma parcela paga, para reabrir o comprovante. Fonte: ledger (linhas contadas pelo Caixa,
+ * da parcela) e, na falta dele, loan_installments.payment_method. Sem nada gravado: "Não informado" (nunca "PIX").
+ */
+export function resolvePaidReceiptInfo(
+  installmentMethod: string | null | undefined,
+  txs: SplitReceiptTx[],
+  amountPaid = 0,
+): PaidReceiptInfo {
+  const counted = txs.filter(t => isCashIn(t as any) && toCents(Number(t.amount ?? 0)) > 0 && !!t.payment_method?.trim());
+  const byMethod = new Map<string, PaymentPart>();
+  for (const t of counted) {
+    const m = t.payment_method!.trim();
+    const k = norm(m);
+    const cur = byMethod.get(k) ?? { method: m, cents: 0 };
+    cur.cents += toCents(Number(t.amount ?? 0));
+    byMethod.set(k, cur);
+  }
+  const fallback = installmentMethod?.trim() || '';
+  const parts = orderParts(Array.from(byMethod.values()));
+  const totalCents = parts.reduce((s, x) => s + x.cents, 0);
+  if (parts.length > 1) {
+    return {
+      label: splitLabel(parts.map(x => x.method)),
+      received: totalCents / 100,
+      paidBefore: 0,
+      parts: parts.map(x => ({ method: x.method, amount: x.cents / 100 })),
+    };
+  }
+  const label = fallback.includes('+') ? fallback : (parts[0]?.method || fallback || 'Não informado');
+  return { label, received: amountPaid, paidBefore: 0, parts: [] };
 }
