@@ -75,3 +75,11 @@ describe('belongsToCadernetaMonth', () => {
     expect(belongsToCadernetaMonth(null, '2026-12', cur, true)).toBe(false);
   });
 });
+
+describe('topo de "Pagar Só Juros" (BUL-003)', () => {
+  it('modo interest_only explícito: 21.800 de total vira 1.800 a pagar; multa/mora somam; pago abate', () => {
+    const base = { amount_total: 21800, amount_interest: 1800 };
+    expect(calcDueOutstanding(base, 'interest_only')).toBe(1800);
+    expect(calcDueOutstanding({ ...base, fine_amount: 36, interest_delay_amount: 14, amount_paid: 300 }, 'interest_only')).toBe(1550);
+  });
+});
