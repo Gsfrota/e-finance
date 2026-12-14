@@ -7,6 +7,7 @@ import { useCompanyContext } from '../services/companyScope';
 import { InstallmentsTable } from './dashboard/DashboardWidgets';
 import { CollectionDashboard } from './dashboard/CollectionDashboard';
 import { CollectionTypeTabs } from './dashboard/CollectionTypeTabs';
+import { calcCycleBase, calcDueOutstanding } from '../services/bulletDue';
 import { useCollectionTypeFilter } from '../hooks/useCollectionTypeFilter';
 import { SalaryDashboard } from './dashboard/SalaryDashboard';
 import { CashDayView } from './dashboard/CashDayView';
@@ -428,7 +429,7 @@ const AdminHome: React.FC<AdminHomeProps> = ({ tenant, profile, onNavigate, onNe
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
                               <span className="text-xs font-bold text-[color:var(--text-primary)]">
-                                {formatCurrency(Number(inst.amount_total) || 0)}
+                                {formatCurrency(calcCycleBase(inst as any))}
                               </span>
                               <span className={`chip text-[0.65rem] ${inst.status === 'paid' ? 'chip-paid' : inst.status === 'late' ? 'chip-late' : inst.status === 'partial' ? 'chip-partial' : 'chip-pending'}`}>
                                 {inst.status === 'paid' ? 'Pago' : inst.status === 'late' ? 'Atrasado' : inst.status === 'partial' ? 'Parcial' : 'Pendente'}
@@ -585,7 +586,7 @@ const AdminHome: React.FC<AdminHomeProps> = ({ tenant, profile, onNavigate, onNe
                   <div className="flex items-center gap-3 shrink-0">
                     <div className="text-right">
                       <div className="text-sm font-bold" style={{ color: 'var(--accent-brass)' }}>
-                        {formatCurrency(Number(inst.amount_total) || 0)}
+                        {formatCurrency(calcCycleBase(inst as any))}
                       </div>
                       <span className={`chip text-[0.65rem] ${inst.status === 'partial' ? 'chip-partial' : 'chip-pending'}`}>
                         {inst.status === 'partial' ? 'Parcial' : 'Pendente'}
@@ -662,11 +663,7 @@ const AdminHome: React.FC<AdminHomeProps> = ({ tenant, profile, onNavigate, onNe
               const payer = (inst as any).investment?.payer;
               const assetName = (inst as any).investment?.asset_name || 'Contrato';
               const diasAtraso = daysOverdue(inst.due_date);
-              const outstanding =
-                (Number(inst.amount_total) || 0) +
-                (Number(inst.fine_amount) || 0) +
-                (Number(inst.interest_delay_amount) || 0) -
-                (Number(inst.amount_paid) || 0);
+              const outstanding = calcDueOutstanding(inst as any);
               return (
                 <button
                   key={inst.id}
@@ -727,12 +724,7 @@ const AdminHome: React.FC<AdminHomeProps> = ({ tenant, profile, onNavigate, onNe
     );
 
     const totalDefaulted = sortedDefaulted.reduce((sum, inst) => {
-      const outstanding =
-        (Number(inst.amount_total) || 0) +
-        (Number(inst.fine_amount) || 0) +
-        (Number(inst.interest_delay_amount) || 0) -
-        (Number(inst.amount_paid) || 0);
-      return sum + Math.max(0, outstanding);
+      return sum + calcDueOutstanding(inst as any);
     }, 0);
 
     const severityColor = (days: number) => {
@@ -799,13 +791,7 @@ const AdminHome: React.FC<AdminHomeProps> = ({ tenant, profile, onNavigate, onNe
               const payer = (inst as any).investment?.payer;
               const assetName = (inst as any).investment?.asset_name || 'Contrato';
               const dias = daysOverdue(inst.due_date);
-              const outstanding = Math.max(
-                0,
-                (Number(inst.amount_total) || 0) +
-                (Number(inst.fine_amount) || 0) +
-                (Number(inst.interest_delay_amount) || 0) -
-                (Number(inst.amount_paid) || 0),
-              );
+              const outstanding = calcDueOutstanding(inst as any);
               const color = severityColor(dias);
               return (
                 <button

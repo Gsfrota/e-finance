@@ -10,6 +10,7 @@ import {
   fmtMoney,
   installmentStatusBadge,
 } from '../InstallmentDetailFlow';
+import { calcDueOutstanding } from '../../services/bulletDue';
 import { useCollectionTypeFilter } from '../../hooks/useCollectionTypeFilter';
 import { CollectionTypeTabs } from './CollectionTypeTabs';
 import {
@@ -117,7 +118,7 @@ export const CollectionDashboard: React.FC<CollectionDashboardProps> = ({ instal
     () => Object.fromEntries(
       Object.entries(bucketItems).map(([key, items]) => [
         key,
-        (items as LoanInstallment[]).reduce((sum, i) => sum + calcOutstanding(i), 0),
+        (items as LoanInstallment[]).reduce((sum, i) => sum + calcDueOutstanding(i), 0),
       ]),
     ) as Record<BucketId, number>,
     [bucketItems],
@@ -318,7 +319,7 @@ export const CollectionDashboard: React.FC<CollectionDashboardProps> = ({ instal
               const debtorName   = installment.investment?.payer?.full_name || installment.investment?.payer_name || 'Cliente';
               const investorName = installment.investment?.investor?.full_name || installment.investment?.investor_name || null;
               const contractName = installment.investment?.asset_name || (installment as any).contract_name || 'Contrato';
-              const owed         = calcOutstanding(installment);
+              const owed         = calcDueOutstanding(installment); // BUL-002: bullet = juros do ciclo
               const totalInstallments = installment.investment?.total_installments ?? null;
               const initials     = debtorName.split(' ').slice(0, 2).map((n: string) => n[0]).join('').toUpperCase();
               const photoUrl     = installment.investment?.payer?.photo_url;

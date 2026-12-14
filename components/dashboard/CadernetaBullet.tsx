@@ -16,6 +16,8 @@ import {
   normalizeNum,
 } from '../InstallmentDetailFlow';
 import { getBrazilToday } from '../../services/dateUtils';
+import { calcCycleBase, belongsToCadernetaMonth } from '../../services/bulletDue';
+import { isInactiveContract } from '../../types';
 import {
   ArrowLeft,
   ChevronLeft,
@@ -117,10 +119,7 @@ function getDaysLate(inst: LoanInstallment, todayYMD: string): number {
 }
 
 function getCycleAmountDue(inst: LoanInstallment, investment?: Investment): number {
-  if (investment?.calculation_mode === 'interest_only') {
-    return normalizeNum(inst.amount_interest);
-  }
-  return normalizeNum(inst.amount_total);
+  return calcCycleBase(inst, investment?.calculation_mode);
 }
 
 function getOperationalTotalDue(inst: LoanInstallment, investment?: Investment): number {
@@ -332,7 +331,16 @@ export const CadernetaBulletView: React.FC<CadernetaBulletViewProps> = ({
     const monthInsts = allInstallments.filter((inst) => {
       if (!inst.investment_id) return false;
       if (!bulletInvestmentIds.has(inst.investment_id)) return false;
-      return isInMonth(inst.due_date, monthKey);
+      if (isInMonth(inst.due_date, monthKey)) return true;
+      // BUL-002: no mês corrente, juros vencidos de meses anteriores ainda não pagos entram em atraso.
+      // Só vale para o mês corrente (em novembro a parcela aparece pelo vencimento: sem duplicar).
+      if (monthKey !== currentMonthKey || inst.status === 'paid') return false;
+      const inv = bulletInvestmentsMap.get(inst.investment_id);
+      if (isInactiveContract(inv?.status)) return false;
+      return belongsToCadernetaMonth(
+        inst.due_date, monthKey, currentMonthKey,
+        getOperationalOutstanding(inst, inv) > MONEY_EPSILON,
+      );
     });
 
     const withOperationalStatus = monthInsts.map((inst) => {
@@ -378,7 +386,7 @@ export const CadernetaBulletView: React.FC<CadernetaBulletViewProps> = ({
           payPercent: getPayPercent(inst, inv),
         };
       });
-  }, [allInstallments, bulletInvestmentIds, bulletInvestmentsMap, monthKey, todayYMD]);
+  }, [allInstallments, bulletInvestmentIds, bulletInvestmentsMap, monthKey, currentMonthKey, todayYMD]);
 
   // KPIs (sempre do total do mês, sem filtro — BR-REL-013)
   const kpis = useMemo(() => {

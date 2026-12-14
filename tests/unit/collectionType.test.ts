@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  classifyCollectionTypes, filterByCollectionType, parseCollectionTab, collectionTabStorageKey,
+  classifyCollectionTypes, filterByCollectionType, parseCollectionTab, collectionTabStorageKey, collectionPageTitle,
 } from '../../services/collectionType';
 
 const mk = (id: string, mode: string, frequency: string, status = 'active') =>
@@ -69,5 +69,22 @@ describe('persistência', () => {
   });
   it('chave é por tenant', () => {
     expect(collectionTabStorageKey('t1')).not.toBe(collectionTabStorageKey('t2'));
+  });
+});
+
+describe('collectionPageTitle (BUL-002)', () => {
+  it('com abas: Todos = Cobranças; Juros = Cobrança de juros; diária/semanal = Cobrança diária', () => {
+    const info = classifyCollectionTypes([daily, interest]);
+    expect(collectionPageTitle(info, 'all')).toBe('Cobranças');
+    expect(collectionPageTitle(info, 'interest')).toBe('Cobrança de juros');
+    expect(collectionPageTitle(info, 'installment')).toBe('Cobrança diária');
+  });
+  it('parceladas não diárias: Cobrança parcelada', () => {
+    expect(collectionPageTitle(classifyCollectionTypes([monthlyInst, interest]), 'installment')).toBe('Cobrança parcelada');
+  });
+  it('sem abas: só parcelado mantém Cobrança diária; só juros vira Cobrança de juros', () => {
+    expect(collectionPageTitle(classifyCollectionTypes([daily]), 'all')).toBe('Cobrança diária');
+    expect(collectionPageTitle(classifyCollectionTypes([]), 'all')).toBe('Cobrança diária');
+    expect(collectionPageTitle(classifyCollectionTypes([interest]), 'all')).toBe('Cobrança de juros');
   });
 });

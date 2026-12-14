@@ -4,12 +4,13 @@ import { useDashboardData } from '../hooks/useDashboardData';
 import { useCompanyContext } from '../services/companyScope';
 import { useCollectionTypeFilter } from '../hooks/useCollectionTypeFilter';
 import { CollectionTypeTabs } from './dashboard/CollectionTypeTabs';
+import { collectionPageTitle } from '../services/collectionType';
 import { getBrazilToday, isoToBrazilYMD, addDaysBR } from '../services/dateUtils';
+import { calcDueOutstanding, calcBulletBalance } from '../services/bulletDue';
 import {
   InstallmentAction,
   InstallmentDetailScreen,
   InstallmentFormScreen,
-  calcOutstanding,
   fmtDate,
   fmtMoney,
   getInstallmentModInfo,
@@ -132,12 +133,12 @@ const DailyCollectionView: React.FC<DailyCollectionViewProps> = ({ tenant, onBac
   );
 
   const totalOverdue = useMemo(
-    () => overdueItems.reduce((s, i) => s + calcOutstanding(i), 0),
+    () => overdueItems.reduce((s, i) => s + calcDueOutstanding(i), 0),
     [overdueItems],
   );
 
   const totalToday = useMemo(
-    () => todayItems.reduce((s, i) => s + calcOutstanding(i), 0),
+    () => todayItems.reduce((s, i) => s + calcDueOutstanding(i), 0),
     [todayItems],
   );
 
@@ -170,7 +171,7 @@ const DailyCollectionView: React.FC<DailyCollectionViewProps> = ({ tenant, onBac
       ...futureBuckets['15d'],
       ...futureBuckets['30d'],
     ];
-    return all.reduce((s, i) => s + calcOutstanding(i), 0);
+    return all.reduce((s, i) => s + calcDueOutstanding(i), 0);
   }, [futureBuckets]);
 
   const bucketConfig = [
@@ -186,6 +187,8 @@ const DailyCollectionView: React.FC<DailyCollectionViewProps> = ({ tenant, onBac
     const weekday = date.toLocaleDateString('pt-BR', { weekday: 'long', timeZone: 'America/Sao_Paulo' });
     return `${weekday.toUpperCase()}, ${d}/${m}/${y}`;
   }, [today]);
+
+  const pageTitle = collectionPageTitle(typeInfo, typeTab);
 
   // Footer "Dados atualizados às HH:MM" — registra timestamp quando fetch termina
   const [lastFetchedAt, setLastFetchedAt] = useState<number>(() => Date.now());
@@ -336,7 +339,7 @@ const DailyCollectionView: React.FC<DailyCollectionViewProps> = ({ tenant, onBac
               className="leading-[1.05] tracking-tight"
               style={{ color: T.textPrimary, fontSize: 30, fontWeight: 800 }}
             >
-              Cobrança diária
+              {pageTitle}
             </h1>
           </div>
           <button
@@ -532,7 +535,7 @@ const DailyCollectionView: React.FC<DailyCollectionViewProps> = ({ tenant, onBac
                 {bucketConfig.map(({ key, label }) => {
                   const items = futureBuckets[key];
                   if (items.length === 0) return null;
-                  const total = items.reduce((s, i) => s + calcOutstanding(i), 0);
+                  const total = items.reduce((s, i) => s + calcDueOutstanding(i), 0);
                   return (
                     <BucketRow
                       key={key}
@@ -743,7 +746,8 @@ const ClientCard: React.FC<{
 }> = ({ inst, onClick, showTypeBadge }) => {
   const debtorName = (inst as any).investment?.payer?.full_name || (inst as any).payer_name || 'Cliente';
   const photoUrl = (inst as any).investment?.payer?.photo_url;
-  const outstanding = calcOutstanding(inst);
+  // BUL-002: em bullet o devido do ciclo é o juros (+ multa/mora); o saldo devedor vai como info secundária.
+  const outstanding = calcDueOutstanding(inst);
   const amountPaid = Number(inst.amount_paid) || 0;
   const isPartial = inst.status === 'partial' && amountPaid > 0;
   const todayYMD = getBrazilToday();
@@ -795,6 +799,7 @@ const ClientCard: React.FC<{
   const valueColor = tone === 'neutral' ? T.textPrimary : colorMap[tone];
   const valueText = isPaidToday ? fmtMoney(amountPaid) : fmtMoney(outstanding);
   const investment = (inst as any).investment;
+  const bulletBalance = calcBulletBalance(inst);
 
   return (
     <button
@@ -848,7 +853,7 @@ const ClientCard: React.FC<{
         <p className="truncate mt-0.5" style={{ color: T.textSecondary, fontSize: 12, fontWeight: 500 }}>
           Parcela {inst.number} · Venc. {fmtDate(inst.due_date)}
         </p>
-        {(investment?.calculation_mode === 'interest_only' || investment?.remaining_balance != null) && (
+        {(investment?.calculation_mode === 'interest_only' || bulletBalance != null) && (
           <p className="truncate mt-1" style={{ color: T.textMuted, fontSize: 12, fontWeight: 500 }}>
             {investment?.calculation_mode === 'interest_only' && (
               <span
@@ -863,9 +868,9 @@ const ClientCard: React.FC<{
                 {showTypeBadge ? 'Juros por mês' : 'Bullet'}
               </span>
             )}
-            {investment?.remaining_balance != null && (
+            {bulletBalance != null && (
               <span style={{ color: T.orange, fontWeight: 600 }}>
-                Saldo: {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(investment.remaining_balance))}
+                Saldo: {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(bulletBalance)}
               </span>
             )}
           </p>
@@ -934,7 +939,7 @@ const MiniInstallmentRow: React.FC<{
   onClick: () => void;
 }> = ({ inst, onClick }) => {
   const name = (inst as any).investment?.payer?.full_name || (inst as any).payer_name || 'Cliente';
-  const value = calcOutstanding(inst);
+  const value = calcDueOutstanding(inst);
   return (
     <button
       onClick={onClick}
