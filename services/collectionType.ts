@@ -78,17 +78,24 @@ export function parseCollectionTab(raw: unknown): CollectionTypeTab {
   return raw === 'installment' || raw === 'interest' ? raw : 'all';
 }
 
+/**
+ * COB-003: a aba vale só na sessão (sessionStorage) — ao abrir o app começa sempre em "Todos".
+ * O valor antigo em localStorage (versões anteriores) é ignorado e removido.
+ */
 export function readCollectionTab(tenantId?: string | null): CollectionTypeTab {
   try {
-    if (typeof localStorage === 'undefined') return 'all';
-    return parseCollectionTab(localStorage.getItem(collectionTabStorageKey(tenantId)));
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(collectionTabStorageKey(tenantId));
+  } catch { /* ignora */ }
+  try {
+    if (typeof sessionStorage === 'undefined') return 'all';
+    return parseCollectionTab(sessionStorage.getItem(collectionTabStorageKey(tenantId)));
   } catch { return 'all'; }
 }
 
 export function writeCollectionTab(tenantId: string | null | undefined, tab: CollectionTypeTab): void {
   try {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(collectionTabStorageKey(tenantId), tab);
+    if (typeof sessionStorage === 'undefined') return;
+    sessionStorage.setItem(collectionTabStorageKey(tenantId), tab);
     // Avisa outras telas montadas (ex.: Início e Central de cobrança) para ficarem na mesma aba.
     if (typeof window !== 'undefined') window.dispatchEvent(new Event(COLLECTION_TAB_EVENT));
   } catch { /* storage indisponível: só não lembra */ }

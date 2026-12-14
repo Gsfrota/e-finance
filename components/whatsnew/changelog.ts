@@ -18,6 +18,18 @@ export interface WhatsNewRelease {
 /** Mais nova primeiro. Ao publicar novidades, adicione uma release NO TOPO. */
 export const CHANGELOG: WhatsNewRelease[] = [
   {
+    id: '2026-12-14c',
+    date: '14/12/2026',
+    title: 'Cobranças sempre começam em "Todos"',
+    items: [
+      {
+        title: 'Abas de Cobranças começam em "Todos"',
+        description: 'Ao abrir o app, as abas de Cobranças (Todos · Parceladas · Juros por mês) voltam para "Todos", para você ver todas as cobranças, inclusive as diárias. Dentro da mesma sessão a aba escolhida continua valendo nas telas.',
+        icon: 'sparkles',
+      },
+    ],
+  },
+  {
     id: '2026-12-14b',
     date: '14/12/2026',
     title: 'Aviso de nova versão',
