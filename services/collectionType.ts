@@ -59,6 +59,16 @@ export function filterByCollectionType<T extends InstLike>(
   return installments.filter(i => (tab === 'interest') === isInterestOnlyInstallment(i));
 }
 
+/** Título da tela de cobrança conforme a aba ativa (BUL-002). Sem mudança quando só há parcelado. */
+export function collectionPageTitle(info: CollectionTypeInfo, tab: CollectionTypeTab): string {
+  if (info.showTabs) {
+    if (tab === 'interest') return 'Cobrança de juros';
+    if (tab === 'installment') return info.installmentLabel === 'Diária e semanal' ? 'Cobrança diária' : 'Cobrança parcelada';
+    return 'Cobranças';
+  }
+  return info.hasInterest && !info.hasInstallment ? 'Cobrança de juros' : 'Cobrança diária';
+}
+
 export const COLLECTION_TAB_EVENT = 'ef:collection-tab-changed';
 
 export const collectionTabStorageKey = (tenantId?: string | null): string =>

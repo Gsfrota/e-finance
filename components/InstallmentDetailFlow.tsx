@@ -42,6 +42,7 @@ import ReceiptTemplate from './ReceiptTemplate';
 import { useCompanyContext } from '../services/companyScope';
 import { enqueueOfflinePayment, type OfflinePaymentIntent } from '../services/offlineQueue';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { calcBulletBalance } from '../services/bulletDue';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -2593,7 +2594,8 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
           <form onSubmit={handleInterest} className="space-y-4 pt-2">
             <div className="panel-card rounded-2xl p-4">
               <p className="type-label text-[color:var(--accent-brass)]/80 mb-1">Saldo devedor (principal)</p>
-              <p className="type-metric-xl text-[color:var(--text-primary)]">{fmtMoney(outstanding)}</p>
+              {/* BUL-002: só exibição — principal (saldo devedor), não o amount_total (principal + juros) */}
+              <p className="type-metric-xl text-[color:var(--text-primary)]">{fmtMoney(calcBulletBalance(installment) ?? outstanding)}</p>
               <p className="type-label text-[color:var(--accent-brass)]/70 mt-1">Continua em aberto após pagamento</p>
             </div>
             <div className="panel-card rounded-2xl p-4 flex items-center justify-between">

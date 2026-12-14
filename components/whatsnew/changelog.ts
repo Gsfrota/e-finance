@@ -18,6 +18,18 @@ export interface WhatsNewRelease {
 /** Mais nova primeiro. Ao publicar novidades, adicione uma release NO TOPO. */
 export const CHANGELOG: WhatsNewRelease[] = [
   {
+    id: '2026-12-14',
+    date: '14/12/2026',
+    title: 'Juros atrasados no lugar certo',
+    items: [
+      {
+        title: 'Juros por mês: o atrasado mostra só o juros',
+        description: 'Na cobrança, o contrato de juros por mês atrasado agora mostra o valor do juros do ciclo (mais multa e juros de atraso, se houver). O saldo devedor aparece abaixo, como informação. A Caderneta Bullet do mês atual também lista os juros vencidos em meses anteriores que ainda não foram pagos.',
+        icon: 'sparkles',
+      },
+    ],
+  },
+  {
     id: '2026-12-13',
     date: '13/12/2026',
     title: 'Cobrança separada por tipo',
