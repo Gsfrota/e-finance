@@ -875,7 +875,7 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
           <History size={12} /> Dados do empréstimo em andamento
         </p>
         <div>
-          <label className={labelCls}>Data da 1a Parcela *</label>
+          <label className={labelCls}>{isBullet ? 'Quando vence o 1º juros? *' : 'Data da 1a Parcela *'}</label>
           <input
             type="date"
             value={legacyFirstDueDate}
@@ -883,6 +883,16 @@ const LegacyContractPage: React.FC<LegacyContractPageProps> = ({ onBack, onSucce
             className={inputCls}
             style={{ maxWidth: '100%', boxSizing: 'border-box' }}
           />
+          {isBullet && (
+            <p className="text-[10px] text-[color:var(--text-muted)] mt-1">
+              Não é o dia em que o cliente pegou o dinheiro. Ex.: pegou dia 19/11 e paga juros todo mês → 19/12.
+            </p>
+          )}
+          {isBullet && legacyFirstDueDate && legacyFirstDueDate < getBrazilToday() && legacyPaidCount === 0 && (
+            <p role="alert" data-testid="bullet-first-due-overdue-warning" className="text-[11px] text-amber-400 mt-1">
+              Esse juros já está vencido e vai aparecer como atrasado. Se ele já pagou, marque em Ciclos de juros já recebidos.
+            </p>
+          )}
         </div>
 
         {legacyFirstDueDate && isBullet && (
