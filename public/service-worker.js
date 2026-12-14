@@ -4,7 +4,7 @@
 // IndexedDB — é lá que vivem o snapshot da carteira e, na Entrega 3, a fila de
 // baixas ainda não sincronizadas. Apagar isso é apagar dinheiro registrado.
 
-const CACHE = 'ef-shell-v1';
+const CACHE = 'ef-shell-v2';
 
 self.addEventListener('install', () => self.skipWaiting());
 
@@ -60,6 +60,10 @@ self.addEventListener('fetch', (event) => {
   // Só mexe no que é nosso. Supabase e qualquer outra origem passam direto —
   // dado de API não entra em cache de shell.
   if (url.origin !== self.location.origin) return;
+
+  // /version.json é o termômetro de "há versão nova": NUNCA passa pelo cache.
+  // Sem respondWith o navegador vai direto à rede (e o app trata falha como offline).
+  if (url.pathname === '/version.json') return;
 
   // Navegação: tenta a rede primeiro (para pegar deploy novo), cai no cache.
   if (request.mode === 'navigate') {

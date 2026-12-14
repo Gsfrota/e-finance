@@ -75,6 +75,12 @@ export function startAutoUpdate(): void {
   if (running === 'dev') return; // só em produção/preview com versão de build
 
   let lastCheckAt = 0;
+  // Se o usuário já interagiu antes do fetch terminar, o boot deixa de ser
+  // "seguro" para recarregar sozinho: vira faixa.
+  let interacted = false;
+  const markInteracted = (): void => { interacted = true; };
+  window.addEventListener('pointerdown', markInteracted, { capture: true, once: true });
+  window.addEventListener('keydown', markInteracted, { capture: true, once: true });
   let reloading = false;
 
   const readTarget = (): string | null => {
@@ -95,7 +101,7 @@ export function startAutoUpdate(): void {
     if (!server || !shouldReload(running, server, readTarget())) return;
     // reloadIfVisible: no cold boot nada está em andamento → pode recarregar já
     // (corrige o aparelho que abriu com cache antigo). Depois disso, só avisa.
-    if (reloadIfVisible) {
+    if (reloadIfVisible && !interacted) {
       doReload(server);
       return;
     }
