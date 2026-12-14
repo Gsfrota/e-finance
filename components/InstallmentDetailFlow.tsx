@@ -42,7 +42,7 @@ import ReceiptTemplate from './ReceiptTemplate';
 import { useCompanyContext } from '../services/companyScope';
 import { enqueueOfflinePayment, type OfflinePaymentIntent } from '../services/offlineQueue';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
-import { calcBulletBalance } from '../services/bulletDue';
+import { calcBulletBalance, calcDueOutstanding } from '../services/bulletDue';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -1858,7 +1858,17 @@ export const InstallmentFormScreen: React.FC<InstallmentFormScreenProps> = ({
           <p className="type-label text-[color:var(--text-faint)]">
             Parcela {installment.number} · Venc. {fmtDate(installment.due_date)}
           </p>
-          <p className="type-metric-xl text-[color:var(--text-primary)] mt-1">{fmtMoney(outstanding)}</p>
+          {/* BUL-003: em "Pagar Só Juros" o topo é o valor a pagar do ciclo (juros + multa/mora - pago), só exibição */}
+          {action.type === 'interest' ? (
+            <>
+              <p className="type-label text-[color:var(--accent-brass)]/80 mt-2">Juros a pagar</p>
+              <p className="type-metric-xl text-[color:var(--text-primary)]" data-testid="interest-only-header-due">
+                {fmtMoney(calcDueOutstanding(installment, 'interest_only'))}
+              </p>
+            </>
+          ) : (
+            <p className="type-metric-xl text-[color:var(--text-primary)] mt-1">{fmtMoney(outstanding)}</p>
+          )}
         </div>
       </div>
 
