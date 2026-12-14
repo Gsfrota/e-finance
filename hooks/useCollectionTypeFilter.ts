@@ -4,7 +4,7 @@ import {
   CollectionTypeTab,
 } from '../services/collectionType';
 
-/** Aba "Todos / Parcelado / Juros por mês" das telas de cobrança, lembrada por tenant. */
+/** Aba "Todos / Parcelado / Juros por mês" das telas de cobrança, lembrada por tenant só durante a sessão (COB-003). */
 export function useCollectionTypeFilter<T extends { investment?: any }>(
   installments: T[],
   tenantId?: string | null,

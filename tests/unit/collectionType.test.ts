@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  classifyCollectionTypes, filterByCollectionType, parseCollectionTab, collectionTabStorageKey, collectionPageTitle,
+  classifyCollectionTypes, filterByCollectionType, readCollectionTab, writeCollectionTab, parseCollectionTab, collectionTabStorageKey, collectionPageTitle,
 } from '../../services/collectionType';
 
 const mk = (id: string, mode: string, frequency: string, status = 'active') =>
@@ -69,6 +69,42 @@ describe('persistência', () => {
   });
   it('chave é por tenant', () => {
     expect(collectionTabStorageKey('t1')).not.toBe(collectionTabStorageKey('t2'));
+  });
+});
+
+describe('aba padrão ao abrir o app (COB-003)', () => {
+  const store = () => {
+    const m = new Map<string, string>();
+    return {
+      getItem: (k: string) => (m.has(k) ? m.get(k)! : null),
+      setItem: (k: string, v: string) => { m.set(k, v); },
+      removeItem: (k: string) => { m.delete(k); },
+    };
+  };
+  afterEach(() => vi.unstubAllGlobals());
+  const setup = () => {
+    const local = store(); const session = store();
+    vi.stubGlobal('localStorage', local);
+    vi.stubGlobal('sessionStorage', session);
+    vi.stubGlobal('window', { dispatchEvent: () => true });
+    return { local, session };
+  };
+  it('sem valor salvo começa em Todos', () => {
+    setup();
+    expect(readCollectionTab('t1')).toBe('all');
+  });
+  it('valor antigo no localStorage é ignorado e removido', () => {
+    const { local } = setup();
+    local.setItem(collectionTabStorageKey('t1'), 'interest');
+    expect(readCollectionTab('t1')).toBe('all');
+    expect(local.getItem(collectionTabStorageKey('t1'))).toBeNull();
+  });
+  it('valor da sessão é respeitado (por tenant)', () => {
+    const { local } = setup();
+    writeCollectionTab('t1', 'interest');
+    expect(readCollectionTab('t1')).toBe('interest');
+    expect(readCollectionTab('t2')).toBe('all');
+    expect(local.getItem(collectionTabStorageKey('t1'))).toBeNull();
   });
 });
 
