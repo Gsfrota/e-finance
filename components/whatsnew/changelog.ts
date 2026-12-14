@@ -18,6 +18,18 @@ export interface WhatsNewRelease {
 /** Mais nova primeiro. Ao publicar novidades, adicione uma release NO TOPO. */
 export const CHANGELOG: WhatsNewRelease[] = [
   {
+    id: '2026-12-14b',
+    date: '14/12/2026',
+    title: 'Aviso de nova versão',
+    items: [
+      {
+        title: 'Aviso quando sai versão nova',
+        description: 'Quando houver uma atualização do app, aparece uma faixa "Nova versão disponível" no topo. Toque em "Atualizar" quando puder — o app não recarrega sozinho enquanto você trabalha.',
+        icon: 'sparkles',
+      },
+    ],
+  },
+  {
     id: '2026-12-14',
     date: '14/12/2026',
     title: 'Juros atrasados no lugar certo',

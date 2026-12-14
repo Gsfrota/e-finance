@@ -3,7 +3,9 @@
 // Atualização automática do app no aparelho do cobrador — sem pedir nada a ele,
 // sem "limpar cache". Compara a versão QUE ESTÁ RODANDO (__APP_VERSION__, embutida
 // no bundle em build) com a versão NO SERVIDOR (/version.json, servido sem cache).
-// Quando diferem, recarrega num momento seguro.
+// No boot (nada em andamento) recarrega sozinho; com o app já em uso NUNCA
+// recarrega sozinho — publica "há versão nova" e a faixa UpdateBanner oferece o
+// botão "Atualizar" (o usuário pode estar no meio de uma baixa).
 //
 // Por que isto importa: uma correção já publicada não resolve nada enquanto o
 // aparelho continua abrindo o bundle antigo em cache. Foi o gargalo real — o fix
@@ -12,7 +14,28 @@
 declare const __APP_VERSION__: string;
 
 const TARGET_KEY = 'ef_autoupdate_target';
-const POLL_MS = 15 * 60 * 1000; // relê /version.json a cada 15 min
+const POLL_MS = 5 * 60 * 1000; // relê /version.json a cada 5 min
+const MIN_GAP_MS = 30 * 1000; // foco/visibilidade não repetem a checagem em menos de 30 s
+
+export const UPDATE_EVENT = 'ef:update-available';
+let availableVersion: string | null = null;
+let applyFn: (() => void) | null = null;
+
+/** Versão nova detectada e ainda não aplicada (null = app em dia). */
+export function getAvailableUpdate(): string | null {
+  return availableVersion;
+}
+
+/** Recarrega para a versão nova (chamado pelo botão "Atualizar"). */
+export function applyUpdate(): void {
+  if (applyFn) applyFn();
+  else window.location.reload();
+}
+
+/** Throttle puro: já passou tempo suficiente desde a última checagem? */
+export function isCheckDue(lastCheckAt: number, now: number, minGapMs: number = MIN_GAP_MS): boolean {
+  return now - lastCheckAt >= minGapMs;
+}
 
 /**
  * Decisão pura (testável): deve recarregar para pegar a versão do servidor?
@@ -51,7 +74,7 @@ export function startAutoUpdate(): void {
   const running = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev';
   if (running === 'dev') return; // só em produção/preview com versão de build
 
-  let pendingVersion: string | null = null;
+  let lastCheckAt = 0;
   let reloading = false;
 
   const readTarget = (): string | null => {
@@ -67,26 +90,28 @@ export function startAutoUpdate(): void {
   };
 
   const check = async (reloadIfVisible: boolean): Promise<void> => {
+    lastCheckAt = Date.now();
     const server = await fetchServerVersion();
-    if (!shouldReload(running, server, readTarget())) return;
-    pendingVersion = server;
-    // reloadIfVisible: no cold boot nada está em andamento → pode recarregar já,
-    // mesmo com a tela visível (corrige o aparelho que abriu com cache antigo).
-    if (reloadIfVisible || document.visibilityState === 'hidden') {
-      doReload(server as string);
+    if (!server || !shouldReload(running, server, readTarget())) return;
+    // reloadIfVisible: no cold boot nada está em andamento → pode recarregar já
+    // (corrige o aparelho que abriu com cache antigo). Depois disso, só avisa.
+    if (reloadIfVisible) {
+      doReload(server);
+      return;
     }
+    if (availableVersion === server) return;
+    availableVersion = server;
+    applyFn = () => doReload(server);
+    window.dispatchEvent(new Event(UPDATE_EVENT));
   };
 
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') {
-      // Cobrador guardou o celular: momento seguro para recarregar (não há baixa
-      // sendo digitada à vista). Na próxima abertura, já está na versão nova.
-      if (pendingVersion) doReload(pendingVersion);
-    } else {
-      // Voltou ao app: confere se saiu versão nova enquanto esteve fora.
-      void check(false);
-    }
-  });
+  const checkIfDue = (): void => {
+    if (document.visibilityState === 'visible' && isCheckDue(lastCheckAt, Date.now())) void check(false);
+  };
+
+  // Voltou ao app (ou ganhou foco): confere se saiu versão nova enquanto esteve fora.
+  document.addEventListener('visibilitychange', checkIfDue);
+  window.addEventListener('focus', checkIfDue);
 
   // Boot: aparelho pode ter aberto com bundle antigo em cache → recarrega já.
   void check(true);
