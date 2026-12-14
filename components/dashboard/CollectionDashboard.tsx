@@ -10,6 +10,8 @@ import {
   fmtMoney,
   installmentStatusBadge,
 } from '../InstallmentDetailFlow';
+import { useCollectionTypeFilter } from '../../hooks/useCollectionTypeFilter';
+import { CollectionTypeTabs } from './CollectionTypeTabs';
 import {
   AlertTriangle,
   CalendarDays,
@@ -74,7 +76,9 @@ const bucketMeta: Record<BucketId, { title: string; subtitle: string; tone: stri
   },
 };
 
-export const CollectionDashboard: React.FC<CollectionDashboardProps> = ({ installments, onUpdate, tenant, initialBucket }) => {
+export const CollectionDashboard: React.FC<CollectionDashboardProps> = ({ installments: allInstallments, onUpdate, tenant, initialBucket }) => {
+  const { tab: typeTab, setTab: setTypeTab, info: typeInfo, scoped: installments, showTypeBadge } =
+    useCollectionTypeFilter(allInstallments, tenant?.id);
   const [selectedBucket, setSelectedBucket]       = useState<BucketId>(initialBucket ?? 'today');
   const [showPaidToday, setShowPaidToday]         = useState(false);
   const [selectedInstallment, setSelectedInstallment] = useState<LoanInstallment | null>(null);
@@ -175,6 +179,8 @@ export const CollectionDashboard: React.FC<CollectionDashboardProps> = ({ instal
   // ── Main list ───────────────────────────────────────────────────────────────
   return (
     <div className="space-y-5">
+      <CollectionTypeTabs info={typeInfo} tab={typeTab} onChange={setTypeTab} />
+
       {/* Card fixo: Recebidos Hoje */}
       <div
         className="panel-card rounded-[2rem] overflow-hidden cursor-pointer select-none"
@@ -223,6 +229,9 @@ export const CollectionDashboard: React.FC<CollectionDashboardProps> = ({ instal
                       <div className="flex-1 min-w-0">
                         <p className="text-[13px] font-bold text-[color:var(--text-primary)] truncate">{debtorName}</p>
                         <p className="type-micro text-[color:var(--text-faint)] truncate">{contractName} · Parcela #{inst.number}</p>
+                        {showTypeBadge && inst.investment?.calculation_mode === 'interest_only' && (
+                          <span className="type-micro shrink-0 rounded-full border border-[rgba(202,176,122,0.3)] bg-[rgba(202,176,122,0.10)] px-1.5 py-px text-[color:var(--accent-brass)]">Juros por mês</span>
+                        )}
                       </div>
                       <p className="type-metric-sm text-[color:var(--accent-positive)] shrink-0">{fmtMoney(Number(inst.amount_paid) || 0)}</p>
                     </button>
@@ -373,6 +382,9 @@ export const CollectionDashboard: React.FC<CollectionDashboardProps> = ({ instal
                       </p>
                       <div className="flex items-center gap-2 mt-0.5">
                         <p className="type-micro text-[color:var(--text-faint)] truncate">{contractName}</p>
+                        {showTypeBadge && installment.investment?.calculation_mode === 'interest_only' && (
+                          <span className="type-micro shrink-0 rounded-full border border-[rgba(202,176,122,0.3)] bg-[rgba(202,176,122,0.10)] px-1.5 py-px text-[color:var(--accent-brass)]">Juros por mês</span>
+                        )}
                         {investorName && (
                           <>
                             <span className="text-[color:var(--text-faint)] opacity-40">·</span>

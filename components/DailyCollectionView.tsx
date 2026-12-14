@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Tenant, LoanInstallment } from '../types';
 import { useDashboardData } from '../hooks/useDashboardData';
 import { useCompanyContext } from '../services/companyScope';
+import { useCollectionTypeFilter } from '../hooks/useCollectionTypeFilter';
+import { CollectionTypeTabs } from './dashboard/CollectionTypeTabs';
 import { getBrazilToday, isoToBrazilYMD, addDaysBR } from '../services/dateUtils';
 import {
   InstallmentAction,
@@ -73,13 +75,17 @@ const DailyCollectionView: React.FC<DailyCollectionViewProps> = ({ tenant, onBac
   // confirma a quitação (ou a parcela some da lista).
   const [optimisticPaid, setOptimisticPaid] = useState<Map<string, Partial<LoanInstallment>>>(() => new Map());
 
-  const effectiveInstallments = useMemo(() => {
+  const patchedInstallments = useMemo(() => {
     if (optimisticPaid.size === 0) return installments;
     return installments.map(i => {
       const patch = optimisticPaid.get(i.id);
       return patch ? { ...i, ...patch } : i;
     });
   }, [installments, optimisticPaid]);
+
+  // Separa "parcelado" de "juros por mês": todos os contadores/totais abaixo usam a lista já filtrada.
+  const { tab: typeTab, setTab: setTypeTab, info: typeInfo, scoped: effectiveInstallments, showTypeBadge } =
+    useCollectionTypeFilter(patchedInstallments, tenant?.id);
 
   useEffect(() => {
     if (optimisticPaid.size === 0) return;
@@ -399,6 +405,8 @@ const DailyCollectionView: React.FC<DailyCollectionViewProps> = ({ tenant, onBac
       {showContent && (
         <div className="px-5 pt-3 space-y-3">
 
+          <CollectionTypeTabs info={typeInfo} tab={typeTab} onChange={setTypeTab} variant="light" />
+
           {/* ── 4 Stat Cards horizontais ───────────────────────────────── */}
           <div className="grid grid-cols-4 gap-1.5">
             <StatCard
@@ -559,6 +567,7 @@ const DailyCollectionView: React.FC<DailyCollectionViewProps> = ({ tenant, onBac
                 <ClientCard
                   key={inst.id}
                   inst={inst}
+                  showTypeBadge={showTypeBadge}
                   onClick={() => setSelectedInstallment(inst)}
                 />
               ))}
@@ -730,7 +739,8 @@ const FilterChip: React.FC<{
 const ClientCard: React.FC<{
   inst: LoanInstallment;
   onClick: () => void;
-}> = ({ inst, onClick }) => {
+  showTypeBadge?: boolean;
+}> = ({ inst, onClick, showTypeBadge }) => {
   const debtorName = (inst as any).investment?.payer?.full_name || (inst as any).payer_name || 'Cliente';
   const photoUrl = (inst as any).investment?.payer?.photo_url;
   const outstanding = calcOutstanding(inst);
@@ -850,7 +860,7 @@ const ClientCard: React.FC<{
                   padding: '1px 5px', borderRadius: 4,
                 }}
               >
-                Bullet
+                {showTypeBadge ? 'Juros por mês' : 'Bullet'}
               </span>
             )}
             {investment?.remaining_balance != null && (

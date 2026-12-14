@@ -18,6 +18,18 @@ export interface WhatsNewRelease {
 /** Mais nova primeiro. Ao publicar novidades, adicione uma release NO TOPO. */
 export const CHANGELOG: WhatsNewRelease[] = [
   {
+    id: '2026-12-13',
+    date: '13/12/2026',
+    title: 'Cobrança separada por tipo',
+    items: [
+      {
+        title: 'Juros por mês separado da diária',
+        description: 'Quem tem contratos de diária/semanal e também de juros por mês agora vê abas no topo da cobrança: Todos, Diária e semanal, e Juros por mês. Os totais mudam conforme a aba. O app lembra a sua escolha. Se você só tem um tipo, nada muda.',
+        icon: 'sparkles',
+      },
+    ],
+  },
+  {
     id: '2026-12-10c',
     date: '10/12/2026',
     title: 'Dividir pagamento',

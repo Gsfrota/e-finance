@@ -6,6 +6,8 @@ import { getSupabase } from '../services/supabase';
 import { useCompanyContext } from '../services/companyScope';
 import { InstallmentsTable } from './dashboard/DashboardWidgets';
 import { CollectionDashboard } from './dashboard/CollectionDashboard';
+import { CollectionTypeTabs } from './dashboard/CollectionTypeTabs';
+import { useCollectionTypeFilter } from '../hooks/useCollectionTypeFilter';
 import { SalaryDashboard } from './dashboard/SalaryDashboard';
 import { CashDayView } from './dashboard/CashDayView';
 import { getBrazilToday, isoToBrazilYMD, addDaysBR } from '../services/dateUtils';
@@ -221,6 +223,11 @@ const AdminHome: React.FC<AdminHomeProps> = ({ tenant, profile, onNavigate, onNe
     clientesQuePageramCount,
   } = useHomeData(tenant?.id, activeCompanyId);
 
+  // Aba "Todos / Diária e semanal / Juros por mês" (mesma escolha das telas de cobrança).
+  // `installments` = tudo; `scopedInstallments` = o que os tiles e subtelas contam.
+  const { tab: typeTab, setTab: setTypeTab, info: typeInfo, scoped: scopedInstallments } =
+    useCollectionTypeFilter(installments, tenant?.id);
+
   const today = useMemo(() => getBrazilToday(), []);
   const [subView, setSubView] = useState<
     'home' | 'pagaram-hoje' | 'contratos-hoje' |
@@ -253,11 +260,16 @@ const AdminHome: React.FC<AdminHomeProps> = ({ tenant, profile, onNavigate, onNe
   // ─── KPI data para avisos (declarado antes dos early returns) ───────────────
   const in3Days = useMemo(() => addDaysBR(today, 3), [today]);
   const parcelasVencendo = useMemo(
-    () => installments.filter(i => i.due_date >= today && i.due_date <= in3Days && i.status !== 'paid').length,
-    [installments, today, in3Days],
+    () => scopedInstallments.filter(i => i.due_date >= today && i.due_date <= in3Days && i.status !== 'paid').length,
+    [scopedInstallments, today, in3Days],
   );
   const allOverdue = useMemo(
-    () => installments.filter(i => i.due_date < today && i.status !== 'paid'),
+    () => scopedInstallments.filter(i => i.due_date < today && i.status !== 'paid'),
+    [scopedInstallments, today],
+  );
+  // Sem filtro de tipo: alimenta a Central de cobrança, que aplica a aba por conta própria.
+  const defaultedInstallmentsAll = useMemo(
+    () => installments.filter(i => i.due_date < today && i.status !== 'paid' && daysOverdue(i.due_date) >= INADIMPLENTE_THRESHOLD_DAYS),
     [installments, today],
   );
   const lateInstallments = useMemo(
@@ -271,8 +283,8 @@ const AdminHome: React.FC<AdminHomeProps> = ({ tenant, profile, onNavigate, onNe
   const parcelasAtrasadas = lateInstallments.length;
   const parcelasInadimplentes = defaultedInstallments.length;
   const parcelasVencendoList = useMemo(
-    () => installments.filter(i => i.due_date >= today && i.due_date <= in3Days && i.status !== 'paid'),
-    [installments, today, in3Days],
+    () => scopedInstallments.filter(i => i.due_date >= today && i.due_date <= in3Days && i.status !== 'paid'),
+    [scopedInstallments, today, in3Days],
   );
 
   const activeInvestments = useMemo(
@@ -545,6 +557,8 @@ const AdminHome: React.FC<AdminHomeProps> = ({ tenant, profile, onNavigate, onNe
           </h2>
         </div>
 
+        <CollectionTypeTabs info={typeInfo} tab={typeTab} onChange={setTypeTab} />
+
         {parcelasVencendoList.length === 0 ? (
           <div className="panel-card rounded-[2rem] px-6 py-10 text-center border border-white/[0.06]">
             <p className="text-sm text-[color:var(--text-secondary)]">Nenhuma parcela vencendo nos próximos 3 dias.</p>
@@ -625,6 +639,8 @@ const AdminHome: React.FC<AdminHomeProps> = ({ tenant, profile, onNavigate, onNe
             Recebimentos em Atraso
           </h2>
         </div>
+
+        <CollectionTypeTabs info={typeInfo} tab={typeTab} onChange={setTypeTab} />
 
         <div className="panel-card rounded-[2rem] px-6 py-5 flex items-center gap-3" style={{ background: 'rgba(200,154,85,0.10)', border: '1px solid rgba(200,154,85,0.24)' }}>
           <Clock size={20} style={{ color: 'var(--accent-warning)' }} />
@@ -741,6 +757,8 @@ const AdminHome: React.FC<AdminHomeProps> = ({ tenant, profile, onNavigate, onNe
             Inadimplentes
           </h2>
         </div>
+
+        <CollectionTypeTabs info={typeInfo} tab={typeTab} onChange={setTypeTab} />
 
         {/* ── Resumo financeiro ─────────────────────────────────────────── */}
         <div className="grid grid-cols-2 gap-3">
@@ -917,7 +935,7 @@ const AdminHome: React.FC<AdminHomeProps> = ({ tenant, profile, onNavigate, onNe
               </p>
             </div>
           </div>
-          <CollectionDashboard key={collectionKey} initialBucket="overdue" installments={defaultedInstallments} onUpdate={refetch} tenant={tenant} />
+          <CollectionDashboard key={collectionKey} initialBucket="overdue" installments={defaultedInstallmentsAll} onUpdate={refetch} tenant={tenant} />
         </div>
       )}
 
