@@ -25,6 +25,7 @@ import AccessUnavailable from './components/AccessUnavailable';
 import { AppView, UserRole, Tenant, Profile, Company, CompanyAccessMode, CompanyScope } from './types';
 import { clearAllCache, getCached, setCached } from './services/cache';
 import OfflineBanner from './components/OfflineBanner';
+import UpdateBanner from './components/UpdateBanner';
 import PendingIntentsPanel from './components/PendingIntentsPanel';
 import { useOfflineSync } from './hooks/useOfflineSync';
 import { fetchProfileByAuthUserId, getSupabase, isProduction, logError, readPersistedSessionUser } from './services/supabase';
@@ -570,6 +571,9 @@ const Layout: React.FC<LayoutProps> = ({
                 lugar do app, não só no dashboard. */}
             <div className="mb-4 empty:mb-0">
               <OfflineBanner />
+            </div>
+            <div className="mb-4 empty:mb-0">
+              <UpdateBanner />
             </div>
             <PendingIntentsPanel
               intents={offlineSync.intents}

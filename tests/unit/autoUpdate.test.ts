@@ -1,5 +1,15 @@
 import { describe, it, expect } from 'vitest';
-import { shouldReload } from '@/services/autoUpdate';
+import { shouldReload, isCheckDue } from '@/services/autoUpdate';
+
+describe('autoUpdate.isCheckDue', () => {
+  it('libera a primeira checagem e as separadas por mais de 30 s', () => {
+    expect(isCheckDue(0, 1_000_000)).toBe(true);
+    expect(isCheckDue(1_000_000, 1_000_000 + 30_000)).toBe(true);
+  });
+  it('segura checagens coladas (foco + visibilidade juntos)', () => {
+    expect(isCheckDue(1_000_000, 1_000_000 + 5_000)).toBe(false);
+  });
+});
 
 describe('autoUpdate.shouldReload', () => {
   it('não recarrega quando servidor e rodando são iguais', () => {
