@@ -1,6 +1,6 @@
 import React from 'react';
 import { X } from 'lucide-react';
-import type { PushPlatform } from '../services/pushDiagnosis';
+import { guideVariant, type PushPlatform } from '../services/pushDiagnosis';
 
 export type PushGuideKind = 'permission' | 'install' | 'dnd';
 
@@ -22,7 +22,18 @@ function steps(kind: PushGuideKind, platform: PushPlatform): { title: string; it
     };
   }
   if (kind === 'dnd') {
-    if (platform === 'android') {
+    const variant = guideVariant(platform);
+    if (variant === 'generic') {
+      return {
+        title: 'O aviso não chegou? Confira estes pontos',
+        items: [
+          <>Clique no <b>cadeado</b> ao lado do endereço, abra as <b>configurações do site</b> e veja se <b>Notificações</b> está em <b>Permitir</b>.</>,
+          <>Veja se o <b>Não perturbar</b> / <b>Foco</b> do computador ou do celular está desligado e se as notificações do sistema estão ligadas para o navegador.</>,
+          <>Confira se há internet e volte aqui para testar de novo.</>,
+        ],
+      };
+    }
+    if (variant === 'android') {
       return {
         title: 'O aviso não chegou? Confira estes pontos',
         items: [
@@ -45,7 +56,7 @@ function steps(kind: PushGuideKind, platform: PushPlatform): { title: string; it
     };
   }
   // permission
-  if (platform === 'ios') {
+  if (guideVariant(platform) === 'ios') {
     return {
       title: 'Liberar os avisos no iPhone',
       items: [
@@ -58,7 +69,7 @@ function steps(kind: PushGuideKind, platform: PushPlatform): { title: string; it
       note: `Não achou "${APP}" na lista? Apague o ícone da tela de início, coloque de novo (Safari → compartilhar → Adicionar à Tela de Início) e toque em "Ativar avisos".`,
     };
   }
-  if (platform === 'android') {
+  if (guideVariant(platform) === 'android') {
     return {
       title: 'Liberar os avisos no Android',
       items: [

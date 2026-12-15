@@ -50,7 +50,7 @@ const PushBanner: React.FC<Props> = ({ profileId, onOpen }) => {
         <span>{text}</span>
       </span>
       <span className="flex shrink-0 items-center gap-2">
-        <button type="button" onClick={onOpen} data-testid="push-banner-open" className="type-label rounded-xl bg-[color:var(--accent-brass)] px-3 py-1.5 text-xs font-bold text-[color:var(--bg-base)]">Resolver</button>
+        <button type="button" onClick={onOpen} data-testid="push-banner-open" className="type-label rounded-xl bg-[color:var(--accent-brass)] px-3 py-1.5 text-xs font-bold text-[color:var(--text-on-accent)]">Resolver</button>
         <button type="button" onClick={close} aria-label="Fechar" data-testid="push-banner-close" className="text-[color:var(--text-muted)]"><X size={14} /></button>
       </span>
     </div>

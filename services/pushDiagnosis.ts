@@ -53,6 +53,39 @@ export function detectPlatform(nav: { userAgent?: string; platform?: string; max
   return 'other';
 }
 
+/** Qual roteiro do guia "Não chegou?" usar: iPhone só no iOS, Android só no Android, o resto genérico. */
+export type PushGuideVariant = 'ios' | 'android' | 'generic';
+export function guideVariant(platform: PushPlatform): PushGuideVariant {
+  return platform === 'ios' ? 'ios' : platform === 'android' ? 'android' : 'generic';
+}
+
+/** Erro já em PT-BR para mostrar ao usuário; `guide` indica qual passo a passo oferecer. */
+export class PushError extends Error {
+  guide?: 'permission' | 'dnd';
+  constructor(message: string, guide?: 'permission' | 'dnd') {
+    super(message);
+    this.name = 'PushError';
+    this.guide = guide;
+  }
+}
+
+/** Traduz falhas cruas do navegador (inglês) em texto amigável. Nunca devolve a mensagem original. */
+export function friendlyPushError(err: unknown): PushError {
+  if (err instanceof PushError) return err;
+  const name = (err && typeof err === 'object' && 'name' in err) ? String((err as { name: unknown }).name) : '';
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  if (name === 'NotAllowedError' || /permission|denied|not allowed/i.test(raw)) {
+    return new PushError('O celular não deixou ativar os avisos. Libere as notificações deste app nas configurações e tente de novo.', 'permission');
+  }
+  if (name === 'AbortError' || name === 'NetworkError' || /push service|network|offline|failed to fetch/i.test(raw)) {
+    return new PushError('Não consegui falar com o serviço de avisos do celular. Confira a internet e tente de novo em instantes.', 'dnd');
+  }
+  if (name === 'InvalidStateError' || name === 'NotSupportedError' || /not supported|invalid state/i.test(raw)) {
+    return new PushError('Este navegador não conseguiu ativar os avisos. Feche e abra o app de novo e tente outra vez.');
+  }
+  return new PushError('Não consegui ativar os avisos agora. Tente de novo; se continuar, veja o passo a passo.', 'permission');
+}
+
 export function diagnosePush(env: PushEnv): PushDiagnosis {
   // 1) iPhone só aceita avisos pelo ícone da tela de início. No Safari comum a própria
   //    API de notificação nem existe, então isso vem antes de "sem suporte".

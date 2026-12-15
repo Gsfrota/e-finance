@@ -1,7 +1,7 @@
 // Avisos no celular (Web Push). O envio é feito pela Edge Function push-cobrador;
 // aqui só: detectar suporte, pedir permissão, criar a assinatura e guardá-la.
 import { getSupabase } from './supabase';
-import { detectPlatform, type PushEnv } from './pushDiagnosis';
+import { detectPlatform, friendlyPushError, PushError, type PushEnv } from './pushDiagnosis';
 
 export type PushSupport = 'ok' | 'ios-needs-install' | 'unsupported' | 'no-key';
 
@@ -106,16 +106,21 @@ export async function resubscribePush(): Promise<void> {
   if (!('Notification' in window) || Notification.permission !== 'granted') {
     throw new Error('Os avisos precisam estar permitidos no celular antes de reativar.');
   }
-  const reg = await navigator.serviceWorker.ready;
-  const old = await reg.pushManager.getSubscription();
-  if (old) {
-    await getSupabase().rpc('delete_push_subscription', { p_endpoint: old.endpoint });
-    await old.unsubscribe().catch(() => undefined);
+  let sub: PushSubscription;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const old = await reg.pushManager.getSubscription();
+    if (old) {
+      await getSupabase().rpc('delete_push_subscription', { p_endpoint: old.endpoint });
+      await old.unsubscribe().catch(() => undefined);
+    }
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as unknown as BufferSource,
+    });
+  } catch (e) {
+    throw friendlyPushError(e);
   }
-  const sub = await reg.pushManager.subscribe({
-    userVisibleOnly: true,
-    applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as unknown as BufferSource,
-  });
   await saveSubscription(sub);
   writeDisabledFlag(false);
 }
@@ -123,17 +128,22 @@ export async function resubscribePush(): Promise<void> {
 export async function enablePush(): Promise<void> {
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') {
-    throw new Error(permission === 'denied'
+    throw new PushError(permission === 'denied'
       ? 'As notificações estão bloqueadas neste aparelho. Libere nas configurações do navegador e tente de novo.'
-      : 'Sem a sua permissão não consigo avisar. Toque em "Ativar avisos" e escolha "Permitir".');
+      : 'Sem a sua permissão não consigo avisar. Toque em "Ativar avisos" e escolha "Permitir".', 'permission');
   }
-  const reg = await navigator.serviceWorker.ready;
-  let sub = await reg.pushManager.getSubscription();
-  if (!sub) {
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as unknown as BufferSource,
-    });
+  let sub: PushSubscription | null;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as unknown as BufferSource,
+      });
+    }
+  } catch (e) {
+    throw friendlyPushError(e);
   }
   await saveSubscription(sub);
   writeDisabledFlag(false);
@@ -178,7 +188,7 @@ export async function sendTestPush(): Promise<TestPushResult> {
   await resubscribePush();
   const fresh = await getCurrentSubscription().catch(() => null);
   if (await invokeTest(fresh?.endpoint ?? null)) return { resubscribed: true };
-  throw new Error('O aviso não chegou a nenhum aparelho. Veja se o celular está com internet e tente de novo.');
+  throw new PushError('O aviso não chegou a nenhum aparelho. Veja se o celular está com internet e tente de novo.', 'dnd');
 }
 
 export interface PushPrefs { enabled: boolean; morning_time: string; eve_time: string }

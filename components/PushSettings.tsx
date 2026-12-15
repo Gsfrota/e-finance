@@ -4,7 +4,7 @@ import {
   collectPushEnv, enablePush, disablePush, resubscribePush, sendTestPush,
   loadPushPrefs, savePushPrefs, DEFAULT_PUSH_PREFS, type PushPrefs,
 } from '../services/pushNotifications';
-import { diagnosePush, formatHora, type PushDiagnosis, type PushEnv } from '../services/pushDiagnosis';
+import { diagnosePush, formatHora, PushError, type PushDiagnosis, type PushEnv } from '../services/pushDiagnosis';
 import PushGuideModal, { type PushGuideKind } from './PushGuideModal';
 
 const btn = 'inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition-colors disabled:opacity-50';
@@ -27,6 +27,7 @@ const PushSettings: React.FC = () => {
   const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [prefs, setPrefs] = useState<PushPrefs>(DEFAULT_PUSH_PREFS);
   const [guide, setGuide] = useState<PushGuideKind | null>(null);
+  const [msgGuide, setMsgGuide] = useState<PushGuideKind | null>(null);
   const [stage, setStage] = useState<TestStage>('idle');
   const autoTried = useRef(false);
 
@@ -48,9 +49,12 @@ const PushSettings: React.FC = () => {
   }, [refresh]);
 
   const run = async (fn: () => Promise<void>, okText: string | null) => {
-    setBusy(true); setMsg(null);
+    setBusy(true); setMsg(null); setMsgGuide(null);
     try { await fn(); if (okText) setMsg({ kind: 'ok', text: okText }); }
-    catch (e) { setMsg({ kind: 'err', text: e instanceof Error ? e.message : 'Algo deu errado.' }); }
+    catch (e) {
+      setMsg({ kind: 'err', text: e instanceof Error ? e.message : 'Algo deu errado.' });
+      setMsgGuide(e instanceof PushError && e.guide ? e.guide : null);
+    }
     finally { setBusy(false); await refresh(); }
   };
 
@@ -63,7 +67,7 @@ const PushSettings: React.FC = () => {
   }, [diag?.code]);
 
   const doTest = async () => {
-    setBusy(true); setMsg(null); setStage('idle');
+    setBusy(true); setMsg(null); setMsgGuide(null); setStage('idle');
     try {
       const r = await sendTestPush();
       setStage('sent');
@@ -72,6 +76,7 @@ const PushSettings: React.FC = () => {
         : 'Aviso enviado. Ele deve chegar em alguns segundos.' });
     } catch (e) {
       setMsg({ kind: 'err', text: e instanceof Error ? e.message : 'Algo deu errado.' });
+      setMsgGuide(e instanceof PushError && e.guide ? e.guide : null);
     } finally { setBusy(false); await refresh(); }
   };
 
@@ -96,7 +101,7 @@ const PushSettings: React.FC = () => {
     <div className="space-y-6" data-testid="push-settings">
       <div data-testid="push-diagnosis" data-code={diag.code} className={`rounded-2xl border p-5 space-y-3 ${CARD[diag.severity]}`}>
         <div className="flex items-start gap-3">
-          <Icon size={22} className={diag.severity === 'ok' ? 'text-green-400' : diag.severity === 'error' ? 'text-red-400' : 'text-[color:var(--accent-brass)]'} />
+          <Icon size={22} className={diag.severity === 'ok' ? 'text-[color:var(--accent-success-text)]' : diag.severity === 'error' ? 'text-red-400' : 'text-[color:var(--accent-brass)]'} />
           <div className="space-y-1">
             <p data-testid="push-status" className="text-base font-bold text-[color:var(--text-primary)]">
               {ok ? 'Avisos ligados ✅' : diag.title}
@@ -134,7 +139,10 @@ const PushSettings: React.FC = () => {
         )}
       </div>
 
-      {msg && <p data-testid="push-msg" className={`text-sm ${msg.kind === 'ok' ? 'text-green-400' : 'text-[color:var(--accent-danger)]'}`}>{msg.text}</p>}
+      {msg && <p data-testid="push-msg" className={`text-sm ${msg.kind === 'ok' ? 'text-[color:var(--accent-success-text)]' : 'text-[color:var(--accent-danger)]'}`}>{msg.text}</p>}
+      {msg?.kind === 'err' && msgGuide && (
+        <button type="button" data-testid="push-msg-guide" className={ghost} onClick={() => setGuide(msgGuide)}>Ver o passo a passo</button>
+      )}
 
       {stage === 'sent' && (
         <div data-testid="push-arrived-ask" className="rounded-2xl border border-[color:var(--border-subtle)] p-4 space-y-3">
@@ -145,7 +153,7 @@ const PushSettings: React.FC = () => {
           </div>
         </div>
       )}
-      {stage === 'arrived' && <p data-testid="push-arrived-yes" className="text-sm text-green-400">Perfeito! Os avisos estão funcionando. ✅</p>}
+      {stage === 'arrived' && <p data-testid="push-arrived-yes" className="text-sm text-[color:var(--accent-success-text)]">Perfeito! Os avisos estão funcionando. ✅</p>}
       {stage === 'missing' && (
         <div data-testid="push-arrived-no" className="rounded-2xl border border-[rgba(240,180,41,0.35)] bg-[rgba(240,180,41,0.10)] p-4 space-y-3">
           <p className="text-sm text-[color:var(--text-primary)]">Sem problema. Confira o Foco/Não perturbe e as notificações do celular e teste de novo.</p>

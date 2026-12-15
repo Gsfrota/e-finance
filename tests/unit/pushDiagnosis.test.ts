@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  diagnosePush, detectPlatform, shouldShowPushBanner, formatHora, PUSH_BANNER_SNOOZE_MS,
+  diagnosePush, detectPlatform, guideVariant, friendlyPushError, PushError, shouldShowPushBanner, formatHora, PUSH_BANNER_SNOOZE_MS,
   type PushEnv,
 } from '../../services/pushDiagnosis';
 
@@ -137,6 +137,34 @@ describe('detectPlatform', () => {
     expect(detectPlatform({ userAgent: 'Mozilla/5.0 (Macintosh)', platform: 'MacIntel', maxTouchPoints: 0 })).toBe('other');
     expect(detectPlatform({ userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8)' })).toBe('android');
     expect(detectPlatform({ userAgent: 'Mozilla/5.0 (Windows NT 10.0)' })).toBe('other');
+  });
+});
+
+describe('guideVariant', () => {
+  it('iOS só iPhone, Android só Android, resto genérico', () => {
+    expect(guideVariant('ios')).toBe('ios');
+    expect(guideVariant('android')).toBe('android');
+    expect(guideVariant('other')).toBe('generic');
+  });
+});
+
+describe('friendlyPushError', () => {
+  it('não vaza mensagem crua em inglês', () => {
+    const raw = Object.assign(new Error('Registration failed - permission denied'), { name: 'NotAllowedError' });
+    const e = friendlyPushError(raw);
+    expect(e.message).not.toMatch(/Registration|permission denied/i);
+    expect(e.message).toMatch(/celular/);
+    expect(e.guide).toBe('permission');
+  });
+  it('rede/serviço de push e genérico', () => {
+    expect(friendlyPushError(Object.assign(new Error('Registration failed - push service error'), { name: 'AbortError' })).guide).toBe('dnd');
+    const g = friendlyPushError(new Error('Something weird'));
+    expect(g.message).not.toMatch(/weird/);
+    expect(g.guide).toBe('permission');
+  });
+  it('preserva PushError já amigável', () => {
+    const p = new PushError('texto', 'dnd');
+    expect(friendlyPushError(p)).toBe(p);
   });
 });
 
