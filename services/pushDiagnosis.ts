@@ -75,7 +75,7 @@ export function friendlyPushError(err: unknown): PushError {
   const name = (err && typeof err === 'object' && 'name' in err) ? String((err as { name: unknown }).name) : '';
   const raw = err instanceof Error ? err.message : String(err ?? '');
   if (name === 'NotAllowedError' || /permission|denied|not allowed/i.test(raw)) {
-    return new PushError('O celular não deixou ativar os avisos. Libere as notificações deste app nas configurações e tente de novo.', 'permission');
+    return new PushError('Este aparelho não deixou ativar os avisos. Libere as notificações deste app nas configurações e tente de novo.', 'permission');
   }
   if (name === 'AbortError' || name === 'NetworkError' || /push service|network|offline|failed to fetch/i.test(raw)) {
     return new PushError('Não consegui falar com o serviço de avisos do celular. Confira a internet e tente de novo em instantes.', 'dnd');

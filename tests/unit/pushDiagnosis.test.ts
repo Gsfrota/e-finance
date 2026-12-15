@@ -153,7 +153,7 @@ describe('friendlyPushError', () => {
     const raw = Object.assign(new Error('Registration failed - permission denied'), { name: 'NotAllowedError' });
     const e = friendlyPushError(raw);
     expect(e.message).not.toMatch(/Registration|permission denied/i);
-    expect(e.message).toMatch(/celular/);
+    expect(e.message).toMatch(/aparelho/);
     expect(e.guide).toBe('permission');
   });
   it('rede/serviço de push e genérico', () => {
