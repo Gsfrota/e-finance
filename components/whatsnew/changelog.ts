@@ -18,6 +18,18 @@ export interface WhatsNewRelease {
 /** Mais nova primeiro. Ao publicar novidades, adicione uma release NO TOPO. */
 export const CHANGELOG: WhatsNewRelease[] = [
   {
+    id: '2026-12-15',
+    date: '15/12/2026',
+    title: 'Avisos no celular mais fáceis',
+    items: [
+      {
+        title: 'Diagnóstico e aviso de teste',
+        description: 'Em Ajustes → Avisos, o app agora confere sozinho se os avisos estão funcionando e explica, em passos simples, o que fazer quando estiverem bloqueados. Há também o botão "Mandar aviso de teste" e uma faixa discreta no topo quando os avisos estão desligados.',
+        icon: 'sparkles',
+      },
+    ],
+  },
+  {
     id: '2026-12-14c',
     date: '14/12/2026',
     title: 'Cobranças sempre começam em "Todos"',

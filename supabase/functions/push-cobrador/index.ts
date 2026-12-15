@@ -7,7 +7,8 @@
 //
 // Entradas:
 //   POST {mode:'cron'}  + header x-cron-secret   -> processa todos os admins na hora
-//   POST {mode:'test'}  + Authorization: Bearer <JWT do admin> -> manda aviso de teste
+//   POST {mode:'test'}  + Authorization: Bearer <JWT do admin> -> manda aviso de teste SÓ para
+//        as inscrições do próprio admin (id vem do JWT). Resposta: {sent,total,expired,failed}.
 //
 // @ts-nocheck — roda em Deno; o tsc do app não tipa este arquivo.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -36,10 +37,12 @@ function timingSafeEqual(a: string, b: string) {
 }
 
 /** Envia para todos os aparelhos ativos do admin; 404/410 = inscrição morta -> remove. */
-async function sendToProfile(profileId: string, payload: unknown): Promise<number> {
+async function sendToProfile(profileId: string, payload: unknown): Promise<{ ok: number; total: number; expired: number; failed: number }> {
   const { data: subs } = await supabase.from('push_subscriptions')
     .select('id, endpoint, p256dh, auth, failed_count').eq('profile_id', profileId).eq('enabled', true);
   let ok = 0;
+  let expired = 0;
+  let failed = 0;
   for (const s of subs ?? []) {
     try {
       await webpush.sendNotification(
@@ -51,15 +54,17 @@ async function sendToProfile(profileId: string, payload: unknown): Promise<numbe
     } catch (e) {
       const code = e?.statusCode;
       if (code === 404 || code === 410) {
+        expired++;
         await supabase.from('push_subscriptions').delete().eq('id', s.id);
       } else {
+        failed++;
         const n = (s.failed_count ?? 0) + 1;
         await supabase.from('push_subscriptions').update({ failed_count: n, enabled: n < 10 }).eq('id', s.id);
         console.warn('[push-cobrador] falha', code, s.id);
       }
     }
   }
-  return ok;
+  return { ok, total: subs?.length ?? 0, expired, failed };
 }
 
 async function personaFor(tenantId: string): Promise<string | null> {
@@ -123,14 +128,14 @@ async function runCron() {
       const msg = buildMorningMessage({ adminName: prof.full_name, persona, todayYmd: now.ymd, rows });
       // Trava ANTES de enviar: melhor perder um aviso do que mandar duas vezes.
       await supabase.from('push_preferences').update({ last_morning_sent_on: now.ymd }).eq('profile_id', p.profile_id);
-      if (await sendToProfile(p.profile_id, msg) > 0) summary.morning++;
+      if ((await sendToProfile(p.profile_id, msg)).ok > 0) summary.morning++;
     }
     if (eveDue) {
       const dates = eveTargetDates(now.ymd, now.weekday);
       const rows = await loadRows(p.tenant_id, dates[0], dates[dates.length - 1]);
       const msg = buildEveMessage({ adminName: prof.full_name, persona, todayYmd: now.ymd, weekday: now.weekday, rows });
       await supabase.from('push_preferences').update({ last_eve_sent_on: now.ymd }).eq('profile_id', p.profile_id);
-      if (msg && await sendToProfile(p.profile_id, msg) > 0) summary.eve++;
+      if (msg && (await sendToProfile(p.profile_id, msg)).ok > 0) summary.eve++;
 
       // Véspera de feriado sugerido e ainda não confirmado: oferece pular as cobranças.
       if (!holidayCache.has(p.tenant_id)) holidayCache.set(p.tenant_id, await loadHolidayItems(p.tenant_id));
@@ -149,12 +154,13 @@ async function runTest(jwt: string) {
   const { data: prof } = await supabase.from('profiles').select('id, full_name, role, tenant_id').eq('id', u.user.id).maybeSingle();
   if (prof?.role !== 'admin') return json({ error: 'Acesso restrito a administradores' }, 403);
   const persona = await personaFor(prof.tenant_id);
-  const sent = await sendToProfile(prof.id, {
+  // Só o próprio usuário (id vem do JWT validado acima; o corpo da requisição é ignorado).
+  const r = await sendToProfile(prof.id, {
     title: `${persona || 'Assistente'} · Aviso de teste`,
-    body: 'Tudo certo! É assim que vou te lembrar de cobrar, sem esquecer de ninguém.',
+    body: 'Tudo certo! Os avisos estão funcionando neste aparelho.',
     tag: 'cobrador-teste', url: '/?open=cobrancas',
   });
-  return json({ sent });
+  return json({ sent: r.ok, total: r.total, expired: r.expired, failed: r.failed });
 }
 
 Deno.serve(async (req: Request) => {
