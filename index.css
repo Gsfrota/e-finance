@@ -42,6 +42,7 @@
   --accent-green-subtle: rgba(143, 179, 157, 0.14);
   --accent-warning: #fbbf24;
   --accent-danger: #f87171;
+  --accent-success-text: #4ade80; /* texto verde de sucesso (AA no escuro) */
   --text-on-accent: #17120b; /* texto sobre botões brass/gold — constante em ambos os modos */
 
   /* ── Sombras hierárquicas (Apple-style multi-layer) ── */
@@ -115,6 +116,7 @@
   --accent-green-subtle: rgba(5, 150, 105, 0.10);
   --accent-warning:      #d97706;
   --accent-danger:       #dc2626;
+  --accent-success-text: #166534; /* verde escuro: ~5.7:1 sobre o fundo claro */
   --shadow-soft:         0 24px 60px rgba(15, 29, 60, 0.10);
 
   /* Sombras light — navy tint, mais pronunciadas para separar cards do fundo */

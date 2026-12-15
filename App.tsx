@@ -26,6 +26,7 @@ import { AppView, UserRole, Tenant, Profile, Company, CompanyAccessMode, Company
 import { clearAllCache, getCached, setCached } from './services/cache';
 import OfflineBanner from './components/OfflineBanner';
 import UpdateBanner from './components/UpdateBanner';
+import PushBanner from './components/PushBanner';
 import PendingIntentsPanel from './components/PendingIntentsPanel';
 import { useOfflineSync } from './hooks/useOfflineSync';
 import { fetchProfileByAuthUserId, getSupabase, isProduction, logError, readPersistedSessionUser } from './services/supabase';
@@ -575,6 +576,11 @@ const Layout: React.FC<LayoutProps> = ({
             <div className="mb-4 empty:mb-0">
               <UpdateBanner />
             </div>
+            {profile?.role === 'admin' && profile.id && activeView !== AppView.SETTINGS && (
+              <div className="mb-4 empty:mb-0">
+                <PushBanner profileId={profile.id} onOpen={() => onOpenCompanySettings('avisos')} />
+              </div>
+            )}
             <PendingIntentsPanel
               intents={offlineSync.intents}
               syncing={offlineSync.syncing}

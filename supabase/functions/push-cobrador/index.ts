@@ -7,7 +7,10 @@
 //
 // Entradas:
 //   POST {mode:'cron'}  + header x-cron-secret   -> processa todos os admins na hora
-//   POST {mode:'test'}  + Authorization: Bearer <JWT do admin> -> manda aviso de teste
+//   POST {mode:'test'}  + Authorization: Bearer <JWT do admin> -> manda aviso de teste SÓ para
+//        as inscrições do próprio admin (id vem do JWT; o corpo nunca define o destinatário).
+//        Corpo opcional {endpoint}: só para informar o resultado DESTE aparelho em "device"
+//        ('sent' | 'expired' | 'failed' | 'missing'). Resposta: {sent,total,expired,failed,device}.
 //
 // @ts-nocheck — roda em Deno; o tsc do app não tipa este arquivo.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -25,8 +28,14 @@ webpush.setVapidDetails(
   Deno.env.get('VAPID_PRIVATE_KEY') ?? '',
 );
 
+// CORS: o botão de teste chama a função direto do navegador (preflight OPTIONS + Authorization).
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
 const json = (b: unknown, status = 200) =>
-  new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } });
+  new Response(JSON.stringify(b), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 
 function timingSafeEqual(a: string, b: string) {
   if (a.length !== b.length) return false;
@@ -36,10 +45,14 @@ function timingSafeEqual(a: string, b: string) {
 }
 
 /** Envia para todos os aparelhos ativos do admin; 404/410 = inscrição morta -> remove. */
-async function sendToProfile(profileId: string, payload: unknown): Promise<number> {
+type DeviceResult = 'sent' | 'expired' | 'failed';
+async function sendToProfile(profileId: string, payload: unknown): Promise<{ ok: number; total: number; expired: number; failed: number; byEndpoint: Record<string, DeviceResult> }> {
   const { data: subs } = await supabase.from('push_subscriptions')
     .select('id, endpoint, p256dh, auth, failed_count').eq('profile_id', profileId).eq('enabled', true);
   let ok = 0;
+  let expired = 0;
+  let failed = 0;
+  const byEndpoint: Record<string, DeviceResult> = {};
   for (const s of subs ?? []) {
     try {
       await webpush.sendNotification(
@@ -47,19 +60,24 @@ async function sendToProfile(profileId: string, payload: unknown): Promise<numbe
         JSON.stringify(payload), { TTL: 60 * 60 * 6, urgency: 'high' },
       );
       ok++;
+      byEndpoint[s.endpoint] = 'sent';
       await supabase.from('push_subscriptions').update({ last_success_at: new Date().toISOString(), failed_count: 0 }).eq('id', s.id);
     } catch (e) {
       const code = e?.statusCode;
       if (code === 404 || code === 410) {
+        expired++;
+        byEndpoint[s.endpoint] = 'expired';
         await supabase.from('push_subscriptions').delete().eq('id', s.id);
       } else {
+        failed++;
+        byEndpoint[s.endpoint] = 'failed';
         const n = (s.failed_count ?? 0) + 1;
         await supabase.from('push_subscriptions').update({ failed_count: n, enabled: n < 10 }).eq('id', s.id);
         console.warn('[push-cobrador] falha', code, s.id);
       }
     }
   }
-  return ok;
+  return { ok, total: subs?.length ?? 0, expired, failed, byEndpoint };
 }
 
 async function personaFor(tenantId: string): Promise<string | null> {
@@ -123,14 +141,14 @@ async function runCron() {
       const msg = buildMorningMessage({ adminName: prof.full_name, persona, todayYmd: now.ymd, rows });
       // Trava ANTES de enviar: melhor perder um aviso do que mandar duas vezes.
       await supabase.from('push_preferences').update({ last_morning_sent_on: now.ymd }).eq('profile_id', p.profile_id);
-      if (await sendToProfile(p.profile_id, msg) > 0) summary.morning++;
+      if ((await sendToProfile(p.profile_id, msg)).ok > 0) summary.morning++;
     }
     if (eveDue) {
       const dates = eveTargetDates(now.ymd, now.weekday);
       const rows = await loadRows(p.tenant_id, dates[0], dates[dates.length - 1]);
       const msg = buildEveMessage({ adminName: prof.full_name, persona, todayYmd: now.ymd, weekday: now.weekday, rows });
       await supabase.from('push_preferences').update({ last_eve_sent_on: now.ymd }).eq('profile_id', p.profile_id);
-      if (msg && await sendToProfile(p.profile_id, msg) > 0) summary.eve++;
+      if (msg && (await sendToProfile(p.profile_id, msg)).ok > 0) summary.eve++;
 
       // Véspera de feriado sugerido e ainda não confirmado: oferece pular as cobranças.
       if (!holidayCache.has(p.tenant_id)) holidayCache.set(p.tenant_id, await loadHolidayItems(p.tenant_id));
@@ -143,28 +161,33 @@ async function runCron() {
   return summary;
 }
 
-async function runTest(jwt: string) {
+async function runTest(jwt: string, endpoint: string | null) {
   const { data: u, error } = await supabase.auth.getUser(jwt);
   if (error || !u?.user) return json({ error: 'Não autorizado' }, 401);
   const { data: prof } = await supabase.from('profiles').select('id, full_name, role, tenant_id').eq('id', u.user.id).maybeSingle();
   if (prof?.role !== 'admin') return json({ error: 'Acesso restrito a administradores' }, 403);
   const persona = await personaFor(prof.tenant_id);
-  const sent = await sendToProfile(prof.id, {
+  // Só o próprio usuário (id vem do JWT validado acima; o corpo da requisição é ignorado).
+  const r = await sendToProfile(prof.id, {
     title: `${persona || 'Assistente'} · Aviso de teste`,
-    body: 'Tudo certo! É assim que vou te lembrar de cobrar, sem esquecer de ninguém.',
+    body: 'Tudo certo! Os avisos estão funcionando neste aparelho.',
     tag: 'cobrador-teste', url: '/?open=cobrancas',
   });
-  return json({ sent });
+  // "device" descreve o aparelho que pediu o teste (só leitura; a lista enviada continua sendo a do JWT).
+  const device = endpoint ? (r.byEndpoint[endpoint] ?? 'missing') : undefined;
+  return json({ sent: r.ok, total: r.total, expired: r.expired, failed: r.failed, device });
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  if (req.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: CORS });
   let body: any = {};
   try { body = await req.json(); } catch { /* corpo vazio */ }
 
   if (body?.mode === 'test') {
     const jwt = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
-    return jwt ? await runTest(jwt) : json({ error: 'Não autorizado' }, 401);
+    const endpoint = typeof body?.endpoint === 'string' ? body.endpoint : null;
+    return jwt ? await runTest(jwt, endpoint) : json({ error: 'Não autorizado' }, 401);
   }
 
   const secret = Deno.env.get('CRON_SECRET') ?? '';
