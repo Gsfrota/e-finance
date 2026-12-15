@@ -148,10 +148,13 @@ export async function disablePush(): Promise<void> {
 }
 
 /** Pede ao servidor um aviso de teste. O servidor identifica o usuário pelo JWT da sessão — não enviamos id nenhum. */
-async function invokeTest(): Promise<number> {
-  const { data, error } = await getSupabase().functions.invoke('push-cobrador', { body: { mode: 'test' } });
+/** true = este aparelho recebeu. Com a função antiga (sem "device") cai para "alguém recebeu". */
+async function invokeTest(endpoint: string | null): Promise<boolean> {
+  const { data, error } = await getSupabase().functions.invoke('push-cobrador', { body: { mode: 'test', endpoint } });
   if (error) throw new Error('Não consegui enviar o aviso de teste agora. Confira a internet e tente de novo.');
-  return Number((data as { sent?: number } | null)?.sent) || 0;
+  const r = (data ?? {}) as { sent?: number; device?: string };
+  if (endpoint && r.device) return r.device === 'sent';
+  return (Number(r.sent) || 0) > 0;
 }
 
 export interface TestPushResult {
@@ -170,10 +173,11 @@ export async function sendTestPush(): Promise<TestPushResult> {
     const saved = await isSubscriptionSaved(current.endpoint);
     if (saved === false) await saveSubscription(current);
   }
-  if ((await invokeTest()) > 0) return { resubscribed: false };
+  if (await invokeTest(current?.endpoint ?? null)) return { resubscribed: false };
 
   await resubscribePush();
-  if ((await invokeTest()) > 0) return { resubscribed: true };
+  const fresh = await getCurrentSubscription().catch(() => null);
+  if (await invokeTest(fresh?.endpoint ?? null)) return { resubscribed: true };
   throw new Error('O aviso não chegou a nenhum aparelho. Veja se o celular está com internet e tente de novo.');
 }
 

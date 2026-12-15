@@ -11,6 +11,7 @@ export type PushDiagnosisCode =
   | 'disabled'           // permitido, mas o próprio usuário desligou neste aparelho
   | 'needs-permission'   // ainda não pediu / não decidiu
   | 'needs-resubscribe'  // permitido, mas sem inscrição (aparelho ou servidor)
+  | 'auto-off'           // tudo ligado no aparelho, mas os avisos automáticos estão desligados
   | 'ok';
 
 export interface PushEnv {
@@ -29,6 +30,8 @@ export interface PushEnv {
   hasServerSub: boolean | null;
   /** O usuário tocou em "Desativar" neste aparelho (não reinscrever sozinho). */
   userDisabled?: boolean;
+  /** Preferência "Receber os avisos automáticos" (push_preferences.enabled). Omitido = ligado. */
+  autoEnabled?: boolean;
 }
 
 export type PushSeverity = 'ok' | 'warn' | 'error' | 'info';
@@ -84,7 +87,7 @@ export function diagnosePush(env: PushEnv): PushDiagnosis {
       code: 'denied', severity: 'error',
       title: 'Avisos bloqueados no celular',
       message: 'O celular está impedindo o app de avisar você. É preciso liberar nas configurações do aparelho — eu mostro o passo a passo.',
-      action: 'open-settings', actionLabel: 'Como liberar',
+      action: 'open-settings', actionLabel: 'Abrir configurações',
     };
   }
   if (env.permission === 'granted' && env.userDisabled && !env.hasBrowserSub) {
@@ -109,6 +112,14 @@ export function diagnosePush(env: PushEnv): PushDiagnosis {
       title: 'Preciso reativar os avisos',
       message: 'Os avisos estão permitidos, mas a ligação com este aparelho se perdeu. Vou refazer sozinho.',
       action: 'resubscribe', actionLabel: 'Reativar agora',
+    };
+  }
+  if (env.autoEnabled === false) {
+    return {
+      code: 'auto-off', severity: 'warn',
+      title: 'Avisos automáticos desligados',
+      message: 'O celular está pronto, mas você desligou os avisos automáticos mais abaixo. Ligue "Receber os avisos automáticos" e salve para receber o resumo do dia.',
+      action: 'none',
     };
   }
   return {

@@ -12,7 +12,8 @@
 
 ## Notas técnicas
 - Função pura: `services/pushDiagnosis.ts` (testes em `tests/unit/pushDiagnosis.test.ts`).
-- A Edge Function `push-cobrador` (modo `test`) passou a responder `{sent,total,expired,failed}`. Compatível com o front antigo e o novo front funciona com a função antiga (usa só `sent`). Sem migration e sem mudança de banco.
+- A Edge Function `push-cobrador` (modo `test`) passou a responder `{sent,total,expired,failed}`. Também passou a tratar CORS/OPTIONS (o botão chama a função direto do navegador) e aceita `endpoint` opcional só para reportar o resultado do aparelho que pediu (`device`). O destinatário continua sendo só o dono do JWT. **Exige redeploy da função** (`supabase functions deploy push-cobrador --no-verify-jwt`); o front tolera a função antiga, mas sem CORS o teste pode falhar no navegador. Sem migration e sem mudança de banco.
+- Deep-link para Ajustes: pesquisa em fontes públicas (fóruns Apple Developer sobre `App-Prefs:`, issue Chromium 40258440 sobre `intent://` em TWA) indica que não há link documentado/confiável para páginas web; por isso só há passo a passo. Não validado em aparelho real.
 - O botão "Desligar" grava um sinal local (`ef-push-disabled`) para o app não religar sozinho.
 
 ## File List

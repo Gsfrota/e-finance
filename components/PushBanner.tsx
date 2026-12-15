@@ -32,10 +32,10 @@ const PushBanner: React.FC<Props> = ({ profileId, onOpen }) => {
   if (!shouldShowPushBanner(code, dismissedAt)) return null;
 
   const text = code === 'denied'
-    ? 'Os avisos de cobrança estão bloqueados neste celular.'
+    ? 'Os avisos de cobrança estão bloqueados neste aparelho.'
     : code === 'ios-needs-install'
       ? 'Para receber avisos no iPhone, abra o app pelo ícone da tela de início.'
-      : 'Os avisos de cobrança não estão ligados neste celular.';
+      : 'Os avisos de cobrança não estão ligados neste aparelho.';
 
   const close = () => {
     const now = Date.now();

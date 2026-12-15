@@ -89,6 +89,47 @@ describe('diagnosePush', () => {
   });
 });
 
+describe('diagnosePush — todas as combinações', () => {
+  it('invariantes valem em todo o produto cartesiano', () => {
+    const bool = [true, false];
+    let n = 0;
+    for (const platform of ['ios', 'android', 'other'] as const)
+    for (const standalone of bool)
+    for (const hasServiceWorker of bool)
+    for (const hasPushManager of bool)
+    for (const hasNotification of bool)
+    for (const hasKey of bool)
+    for (const permission of ['default', 'granted', 'denied', null] as const)
+    for (const hasBrowserSub of bool)
+    for (const hasServerSub of [true, false, null] as const)
+    for (const userDisabled of bool)
+    for (const autoEnabled of bool) {
+      const env: PushEnv = { platform, standalone, hasServiceWorker, hasPushManager, hasNotification, hasKey, permission, hasBrowserSub, hasServerSub, userDisabled, autoEnabled };
+      const r = diagnosePush(env);
+      n++;
+      const supported = hasServiceWorker && hasPushManager && hasNotification;
+      if (platform === 'ios' && !standalone) expect(r.code).toBe('ios-needs-install');
+      else if (!supported) expect(r.code).toBe('unsupported');
+      else if (!hasKey) expect(r.code).toBe('no-key');
+      else if (permission === 'denied') expect(r.code).toBe('denied');
+      if (r.code === 'ok' || r.code === 'auto-off') {
+        expect(permission).toBe('granted');
+        expect(supported && hasKey && hasBrowserSub && hasServerSub !== false).toBe(true);
+        expect(r.code === 'auto-off').toBe(!autoEnabled);
+      }
+      if (r.code === 'needs-resubscribe') expect(permission).toBe('granted');
+      if (r.code === 'needs-permission') expect(permission).not.toBe('granted');
+      expect(r.title.length).toBeGreaterThan(0);
+      expect(r.message.length).toBeGreaterThan(0);
+    }
+    expect(n).toBe(3 * 4 * 3 * 2 ** 8);
+  });
+  it('avisos automáticos desligados com tudo ok', () => {
+    expect(d({ autoEnabled: false }).code).toBe('auto-off');
+    expect(shouldShowPushBanner('auto-off', null)).toBe(false);
+  });
+});
+
 describe('detectPlatform', () => {
   it('iPhone, iPad moderno, Android, desktop', () => {
     expect(detectPlatform({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)' })).toBe('ios');

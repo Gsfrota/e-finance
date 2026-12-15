@@ -30,7 +30,7 @@ const PushSettings: React.FC = () => {
   const [stage, setStage] = useState<TestStage>('idle');
   const autoTried = useRef(false);
 
-  const diag = env ? diagnosePush(env) : null;
+  const diag = env ? diagnosePush({ ...env, autoEnabled: prefs.enabled }) : null;
 
   const refresh = useCallback(async () => {
     const e = await collectPushEnv().catch(() => null);
@@ -82,7 +82,8 @@ const PushSettings: React.FC = () => {
   const setTime = (k: 'morning_time' | 'eve_time', v: string) => setPrefs((p) => ({ ...p, [k]: v }));
   const Icon = diag.severity === 'ok' ? CheckCircle2 : diag.severity === 'info' ? Bell : AlertTriangle;
   const ok = diag.code === 'ok';
-  const canShowPrefs = ok || diag.code === 'disabled' || diag.code === 'needs-resubscribe' || diag.code === 'needs-permission';
+  const working = ok || diag.code === 'auto-off';
+  const canShowPrefs = working || diag.code === 'disabled' || diag.code === 'needs-resubscribe' || diag.code === 'needs-permission';
 
   const onMainAction = () => {
     if (diag.action === 'enable') run(enablePush, 'Pronto! Os avisos estão ligados neste aparelho.');
@@ -102,24 +103,19 @@ const PushSettings: React.FC = () => {
             </p>
             <p className="text-sm text-[color:var(--text-muted)]">
               {ok
-                ? `Tudo certo neste aparelho. Você recebe o resumo do dia às ${formatHora(prefs.morning_time)}${prefs.enabled ? '' : ' (os avisos automáticos estão desligados abaixo)'}.`
+                ? `Tudo certo neste aparelho. Você recebe o resumo do dia às ${formatHora(prefs.morning_time)} e o lembrete da véspera às ${formatHora(prefs.eve_time)}.`
                 : diag.message}
             </p>
           </div>
         </div>
         <div className="flex flex-wrap gap-3">
           {diag.action !== 'none' && (
-            <button type="button" disabled={busy} onClick={onMainAction} className={`${primary} ${diag.action === 'enable' ? big : ''}`}>
+            <button type="button" disabled={busy} onClick={onMainAction} data-testid={diag.action === 'open-settings' ? 'push-open-settings' : undefined} className={`${primary} ${diag.action === 'enable' ? big : ''}`}>
               {diag.action === 'enable' ? <Bell size={18} /> : diag.action === 'install-guide' ? <Smartphone size={16} /> : <Settings2 size={16} />}
               {diag.actionLabel}
             </button>
           )}
-          {diag.code === 'denied' && (
-            <button type="button" onClick={() => setGuide('permission')} data-testid="push-open-settings" className={ghost}>
-              <Settings2 size={15} /> Abrir configurações
-            </button>
-          )}
-          {ok && (
+          {working && (
             <>
               <button type="button" disabled={busy} onClick={doTest} data-testid="push-test" className={primary}>
                 {busy ? <RefreshCw className="animate-spin" size={15} /> : <Send size={15} />} Mandar aviso de teste
